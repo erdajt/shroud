@@ -1,6 +1,6 @@
 # configuration
 
-[readme](../README.md) · [sources](sources.md) · [imports](imports.md)
+[readme](../README.md) · [sources](sources.md) · [imports](imports.md) · [lazy keys](keys.md)
 
 split plugin declarations across files or add overrides after an imported spec:
 
@@ -34,7 +34,7 @@ fragments follow declaration order, including imports and nested dependencies. t
 | `keys` | later action replaces the same normalized key and mode |
 | `init`, `config`, `enabled`, `cond`, `lazy`, `module`, `priority`, `main`, `pin`, `dir`, `dev` | last supplied value wins |
 
-`opts_extend` takes effect from its declaration onward. it does not change earlier merges. an empty list resets extension paths. when both inherited and new targets are tables, both must be lists; otherwise the value follows normal merge rules. duplicate key aliases inside one fragment remain an error; overrides belong in separate fragments.
+`opts_extend` takes effect from its declaration onward. it does not change earlier merges. an empty list resets extension paths. when both inherited and new targets are tables, both must be lists; otherwise the value follows normal merge rules. later canonical key aliases replace earlier ones within a fragment too. see [lazy keys](keys.md) for removals, generated lists and shared bindings.
 
 choose one revision selector across the merged plugin: `branch`, `tag` or `commit`. selectors are validated before merging; they do not silently override a selector of another kind. this stricter rule differs from lazy.nvim's selector precedence. [local overrides](sources.md) preserve remote selector intent while using the local directory without git operations.
 

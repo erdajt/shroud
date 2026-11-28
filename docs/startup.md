@@ -43,6 +43,8 @@ while startup owns the installation, explicit install, update, restore and per-p
 
 `require("shroud").retry()` and `.cancel()` provide the same controls. `.status().starting` reports whether the startup barrier is still present. `.status().pending_actions` counts retained actions, including retries left after that barrier finishes.
 
+[lazy key placeholders](keys.md#shared-keys-and-ownership) remain after cancellation. pressing one can load installed members, but never restarts cancelled installation. command placeholders belong to startup and are removed separately.
+
 ## limits
 
 receipts live in the current runtime, not on disk. reload discards them. host publication rolls back owned registrations; it cannot undo arbitrary files, processes or Lua side effects created by plugin code. a poisoned module cache or changed exposed source may require reload instead of retry.

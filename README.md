@@ -1,6 +1,6 @@
 # shroud
 
-package management for wraith. declare plugins in lua, configure their options and [activate them through require](docs/configuration.md#require-activation), commands or events.
+package management for wraith. declare plugins in lua, configure their options and [activate them through require](docs/configuration.md#require-activation), commands, events or [lazy keys](docs/keys.md).
 
 ```lua
 require("shroud").setup({
