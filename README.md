@@ -12,6 +12,8 @@ require("shroud").setup({
 })
 ```
 
+missing git plugins [install automatically](docs/startup.md) before initialization. early commands, keys and events wait for startup; `/packages.retry` resumes failed work and `/packages.cancel` discards pending actions. set `install.missing = false` for explicit installation.
+
 shroud keeps installed revisions separate from loaded code. changing an exposed source path or revision requires a fresh runtime. package operations use a versioned lock, immutable checkouts and recoverable publication.
 
 requires wraith host api 2 and git. this repository contains the package source; wraith integration tests validate the selected package commit through the host runtime.
