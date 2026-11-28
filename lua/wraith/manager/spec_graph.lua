@@ -166,24 +166,12 @@ function M.normalize(input, descriptor, defaults, dev)
 		visit(spec)
 	end
 
-	local keys = {}
 	for _, spec in ipairs(ordered) do
 		local ok, failure = pcall(function()
 			local recipe = key_layers[spec.name]
 			spec.keys = key_recipes.resolve(spec, recipe.layers)
 			if recipe.implicit_lazy then
 				spec.lazy = recipe.default_lazy or #spec.cmd + #spec.event + #spec.keys > 0
-			end
-
-			for _, key in ipairs(spec.keys) do
-				local identity = key.mode .. "\0" .. table.concat(wraith.keymap.parse(key.keys), "\0") .. "\0"
-				if keys[identity] then
-					error(
-						fields.failure(keys[identity], origins[keys[identity]], "duplicate key trigger: " .. key.keys),
-						0
-					)
-				end
-				keys[identity] = spec.name
 			end
 		end)
 		if not ok then
@@ -198,7 +186,7 @@ function M.normalize(input, descriptor, defaults, dev)
 		end
 	end
 
-	return {
+	local graph = {
 		ordered = ordered,
 		by_name = by_name,
 		options = recipes,
@@ -208,6 +196,8 @@ function M.normalize(input, descriptor, defaults, dev)
 		retain_lock = resolution.retain_lock,
 		retain_install = resolution.retain_install,
 	}
+	graph.key_groups = require("wraith.manager.key_groups").new(graph)
+	return graph
 end
 
 return M

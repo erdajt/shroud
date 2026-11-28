@@ -24,7 +24,7 @@ function M.setup(specs, options)
 
 	local graph = require("wraith.manager.spec").normalize(specs, options.defaults, options.dev)
 	assert(
-		#graph.ordered * 2 + #wraith.plugins.list() + 1 <= 128,
+		#graph.ordered * 2 + #wraith.plugins.list() + 1 + (graph.key_groups.has_fallback and 1 or 0) <= 128,
 		"managed packages exceed available lifecycle capacity"
 	)
 

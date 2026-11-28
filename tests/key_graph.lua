@@ -120,7 +120,7 @@ graph = normalize(
 )
 assert(#graph.start == 0 and graph.by_name.default.lazy)
 
-local ok, err = pcall(normalize, {
+local shared = normalize({
 	{ "owner/first", keys = { { "<Enter>", mode = "chat.normal" } } },
 	{
 		"owner/second",
@@ -129,11 +129,11 @@ local ok, err = pcall(normalize, {
 		end,
 	},
 })
-assert(not ok and tostring(err):find("duplicate key trigger", 1, true))
-assert(tostring(err):find("package first", 1, true) and tostring(err):find("package second", 1, true))
+assert(#shared.key_groups.ordered == 1 and #shared.key_groups.ordered[1].members == 2)
+assert(shared.key_groups.ordered[1].fallback == nil)
 
 local later = 0
-ok, err = pcall(normalize, {
+local ok, err = pcall(normalize, {
 	{
 		"owner/invalid",
 		priority = 100,

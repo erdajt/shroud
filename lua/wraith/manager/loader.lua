@@ -23,6 +23,9 @@ function M.new(graph, installations, runtime, before_init)
 	)
 	assert(wraith.capabilities.owned_event_listeners, "package events require owned listener snapshots; update wraith")
 	local self, names, generation = {}, {}, 0
+	local groups = graph.key_groups or require("wraith.manager.key_groups").new(graph)
+	local fallback = "wraith.manager.keys.fallback"
+	assert(#groups.ordered == 0 or wraith.capabilities.keymap_replay, "lazy keys require mapped replay; update wraith")
 
 	for _, spec in ipairs(graph.ordered) do
 		local chosen = installations.get(spec.name)
@@ -30,7 +33,10 @@ function M.new(graph, installations, runtime, before_init)
 	end
 
 	local active = loaded()
-	assert(#graph.ordered * 2 + #wraith.plugins.list() <= 128, "managed packages exceed available lifecycle capacity")
+	assert(
+		#graph.ordered * 2 + #wraith.plugins.list() + (groups.has_fallback and 1 or 0) <= 128,
+		"managed packages exceed available lifecycle capacity"
+	)
 	for name in pairs(wrappers) do
 		assert(not active[name], "package manager is already configured")
 		package.preload[name], package.loaded[name], wrappers[name] = nil, nil, nil
@@ -74,21 +80,11 @@ function M.new(graph, installations, runtime, before_init)
 						)
 					end, "load " .. spec.name, { arguments = true })
 				end
-
-				for index, key in ipairs(spec.keys) do
-					wraith.keymap.set(key.mode, key.keys, function(ctx)
-						wraith.plugins.call(runtime, "trigger", spec.name, "key", { index = index, context = ctx })
-					end, key.description)
-				end
 			end
 
 			function init.disarm()
 				for _, command in ipairs(spec.cmd) do
 					wraith.commands.release(command)
-				end
-
-				for _, key in ipairs(spec.keys) do
-					wraith.keymap.release(key.mode, key.keys)
 				end
 			end
 
@@ -144,10 +140,6 @@ function M.new(graph, installations, runtime, before_init)
 				end
 				pending_cleanup = type(result) == "function" and result or nil
 
-				for _, key in ipairs(spec.keys) do
-					wraith.keymap.set(key.mode, key.keys, key.action, key.description)
-				end
-
 				if pending_cleanup then
 					return function()
 						local callback = pending_cleanup
@@ -194,24 +186,53 @@ function M.new(graph, installations, runtime, before_init)
 				end
 				wraith.action(key.action)
 			end
-
-			function activation.defer_key(index, ctx)
-				wraith.schedule(function(current)
-					assert(ctx.target == current.target, "lazy key target changed before activation completed")
-					local previous, session = ctx.session or {}, current.session or {}
-					assert(previous.id == session.id, "lazy key session changed before activation completed")
-					activation.key(index, ctx)
-				end)
-			end
 			return activation
 		end
 		wrappers[identity.init], wrappers[identity.activation] = true, true
 	end
 
+	local function reconcile()
+		if #groups.ordered > 0 then
+			wraith.plugins.call(runtime, "reconcile_keys")
+		end
+	end
+
+	if groups.has_fallback then
+		assert(
+			not package.preload[fallback] and not package.loaded[fallback],
+			"reserved package wrapper already exists: " .. fallback
+		)
+		package.preload[fallback] = function()
+			return {
+				setup = function()
+					wraith.plugins.depend(runtime)
+					for _, group in ipairs(groups.ordered) do
+						if group.fallback then
+							wraith.keymap.set(group.mode, group.keys, function(ctx)
+								wraith.plugins.call(runtime, "dispatch_key", group.identity, ctx)
+							end, group.description)
+						end
+					end
+				end,
+			}
+		end
+		wrappers[fallback] = true
+	end
+
+	local function ensure_fallback()
+		if groups.has_fallback and wraith.plugins.state(fallback) ~= "loaded" then
+			package.loaded[fallback] = nil
+			wraith.plugins.load(fallback, {}, { dependency = false })
+			reconcile()
+		end
+	end
+
 	-- ensure_init initializes one absent lifecycle before activation can require its own modules.
 	local function ensure_init(name)
+		ensure_fallback()
 		local identity = names[name].init
 		if wraith.plugins.state(identity) ~= nil then
+			reconcile()
 			return
 		end
 		if before_init then
@@ -221,6 +242,7 @@ function M.new(graph, installations, runtime, before_init)
 		local before = ready.capture()
 		package.loaded[identity] = nil
 		wraith.plugins.load(identity, {}, { dependency = false })
+		reconcile()
 		ready.replay(before)
 	end
 
@@ -301,6 +323,23 @@ function M.new(graph, installations, runtime, before_init)
 		return names[name] ~= nil and loaded()[names[name].activation] == true
 	end
 
+	function self.keys_ready(identity)
+		local group = assert(groups.by_identity[identity], "unknown package key group")
+		for _, name in ipairs(group.members) do
+			if wraith.plugins.state(names[name].activation) ~= "loaded" then
+				return false
+			end
+		end
+		return true
+	end
+
+	function self.dispatch_key(identity, ctx)
+		local group = assert(groups.by_identity[identity], "unknown package key group")
+		assert(self.keys_ready(identity), "package key cohort is not loaded")
+		local selected = assert(group.fallback, "package key has no fallback")
+		return wraith.plugins.call(names[selected.name].activation, "key", selected.index, ctx)
+	end
+
 	function self.is_managed(name)
 		return names[name] ~= nil and loaded()[names[name].init] == true
 	end
@@ -349,6 +388,7 @@ function M.new(graph, installations, runtime, before_init)
 		local spec = assert(graph.by_name[name], "unknown package: " .. tostring(name))
 		assert(spec.enabled and names[name], "package is disabled: " .. name)
 		if self.is_loaded(name) then
+			reconcile()
 			return
 		end
 
@@ -358,6 +398,7 @@ function M.new(graph, installations, runtime, before_init)
 		local path = assert(chosen.path, missing)
 		ensure_init(name)
 		if self.is_loaded(name) then
+			reconcile()
 			return
 		end
 
@@ -374,14 +415,13 @@ function M.new(graph, installations, runtime, before_init)
 
 		package.loaded[names[name].activation] = nil
 		wraith.plugins.load(names[name].activation, {}, { dependency = false })
+		reconcile()
 	end
 
 	function self.trigger(name, kind, data)
 		self.load(name)
 		if kind == "command" then
 			wraith.action("command." .. data.name, data.argument or "")
-		elseif kind == "key" then
-			wraith.plugins.call(names[name].activation, "defer_key", data.index, data.context)
 		else
 			error("unknown package trigger")
 		end
@@ -398,6 +438,7 @@ function M.new(graph, installations, runtime, before_init)
 		end
 
 		wraith.plugins.unload_many(cohort)
+		reconcile()
 	end
 
 	function self.unload_all()
@@ -413,6 +454,7 @@ function M.new(graph, installations, runtime, before_init)
 		end
 
 		wraith.plugins.unload_many(cohort)
+		reconcile()
 	end
 
 	return self

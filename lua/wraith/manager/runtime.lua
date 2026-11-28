@@ -53,6 +53,8 @@ function M.configure(graph, options)
 	local view = require("wraith.manager.view").new(facade, options.ui)
 	state = { graph = graph, store = store, loader = loader, installations = installations, view = view }
 	local current = state
+	state.keys = require("wraith.manager.key_coordinator").new(graph.key_groups, loader, M.key_trigger)
+	M.reconcile_keys()
 	for _, row in ipairs(rows) do
 		if not row.path and not (options.install and options.install.missing == false) then
 			assert(
@@ -221,6 +223,51 @@ function M.status()
 	}
 end
 
+function M.reconcile_keys()
+	assert(state, "package manager is not configured")
+	state.keys.reconcile()
+end
+
+function M.dispatch_key(identity, context)
+	assert(state, "package manager is not configured")
+	return state.loader.dispatch_key(identity, context)
+end
+
+function M.key_trigger(identity, context)
+	assert(state, "package manager is not configured")
+	local group = assert(state.graph.key_groups.by_identity[identity], "unknown package key group")
+	if state.startup and state.startup.pending() then
+		context = copy(context)
+		state.startup.queue(function()
+			M.key_trigger(identity, context)
+		end, group.members, context)
+		wraith.notify("key " .. group.keys .. " queued until startup completes")
+		return
+	end
+
+	local observed = {}
+	for _, name in ipairs(group.members) do
+		observed[name] = state.loader.identity(name)
+	end
+	state.loader.refresh(state.store.inspect())
+	local before = ready.capture()
+	for _, name in ipairs(group.members) do
+		assert(
+			not observed[name] or observed[name] == state.loader.identity(name),
+			"package key lifecycle changed: " .. name
+		)
+		state.loader.load(name)
+		observed[name] = state.loader.identity(name)
+	end
+	for _, name in ipairs(group.members) do
+		assert(observed[name] == state.loader.identity(name), "package key lifecycle changed: " .. name)
+	end
+	assert(state.loader.keys_ready(identity), "package key cohort is not loaded")
+	M.reconcile_keys()
+	ready.replay(before)
+	wraith.keymap.replay(group.keys, context)
+end
+
 function M.release_startup(name)
 	if state and state.triggers then
 		state.triggers.release(name)
@@ -369,6 +416,7 @@ function M.cancel(id)
 		end
 		local cancelled = state.startup.cancel()
 		local stopped = state.store.cancel(id)
+		M.reconcile_keys()
 		return cancelled or stopped
 	end
 	return state.store.cancel(id)
