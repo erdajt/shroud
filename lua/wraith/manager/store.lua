@@ -2,6 +2,7 @@ local descriptor = require("wraith.manager.spec").descriptor
 local options = require("wraith.manager.store_options")
 local inspect = require("wraith.manager.store_inspect")
 local planner = require("wraith.manager.store_plan")
+local missing = require("wraith.manager.store_missing")
 local execute = require("wraith.manager.store_execute")
 local copy = require("wraith.manager.spec_fields").copy
 local M = {}
@@ -81,11 +82,8 @@ function M.new(specs, settings, retain_lock)
 		return inspect.read(configured, config)
 	end
 
-	function api.plan(action, names)
-		reconcile()
-		assert(not active, "a package operation is already running")
-
-		local _, baseline, raw = inspect.read(configured, config)
+	-- remember freezes one inspected baseline for either explicit or startup planning.
+	local function remember(action, names, baseline, raw)
 		local plan = planner.create(configured, baseline, action, names, retained)
 		plan.baseline_raw = raw
 
@@ -97,6 +95,33 @@ function M.new(specs, settings, retain_lock)
 		end
 
 		return id, copy({ id = id, action = action, packages = plan.packages, pruned = plan.removed })
+	end
+
+	function api.plan(action, names)
+		reconcile()
+		assert(not active, "a package operation is already running")
+		local _, baseline, raw = inspect.read(configured, config)
+		return remember(action, names, baseline, raw)
+	end
+
+	-- missing reports eligible startup roots without creating plans or starting resources.
+	function api.missing()
+		local rows, baseline = inspect.read(configured, config)
+		return missing.select(configured, rows, baseline, retained)
+	end
+
+	-- plan_missing validates and freezes the same inspection before any installation starts.
+	function api.plan_missing()
+		reconcile()
+		assert(not active, "a package operation is already running")
+		local rows, baseline, raw = inspect.read(configured, config)
+		local names = missing.select(configured, rows, baseline, retained)
+		if #names == 0 then
+			return nil
+		end
+
+		local id = remember("install", names, baseline, raw)
+		return id, names
 	end
 
 	function api.execute(id, observer, completed)
