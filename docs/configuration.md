@@ -1,6 +1,6 @@
 # configuration
 
-[readme](../README.md) · [sources](sources.md) · [imports](imports.md) · [lazy keys](keys.md)
+[readme](../README.md) · [sources](sources.md) · [imports](imports.md) · [lazy keys](keys.md) · [lazy events](events.md)
 
 split plugin declarations across files or add overrides after an imported spec:
 
@@ -30,7 +30,8 @@ fragments follow declaration order, including imports and nested dependencies. t
 | `opts` | nested maps merge; lists replace |
 | `opts_extend` | dotted paths whose lists append; inherited by later fragments |
 | `dependencies` | names combine in first-seen order; nested declarations also merge |
-| `cmd`, `event` | triggers combine in first-seen order |
+| `cmd` | triggers combine in first-seen order |
+| `event` | lists append unique names; `false` resets; generators mutate or replace |
 | `keys` | later action replaces the same normalized key and mode |
 | `init`, `config`, `enabled`, `cond`, `lazy`, `module`, `priority`, `main`, `pin`, `dir`, `dev` | last supplied value wins |
 

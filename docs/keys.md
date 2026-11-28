@@ -1,6 +1,6 @@
 # lazy keys
 
-[readme](../README.md) · [configuration](configuration.md) · [startup](startup.md)
+[readme](../README.md) · [configuration](configuration.md) · [lazy events](events.md) · [startup](startup.md)
 
 ```lua
 require("shroud").setup({
