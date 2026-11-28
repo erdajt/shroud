@@ -3,6 +3,7 @@ local fragments = require("wraith.manager.spec_fragments")
 local importer = require("wraith.manager.spec_imports")
 local resolver = require("wraith.manager.spec_resolution")
 local key_recipes = require("wraith.manager.spec_key_recipes")
+local event_recipes = require("wraith.manager.spec_event_recipes")
 local M = {}
 
 function M.normalize(input, descriptor, defaults, dev)
@@ -99,7 +100,7 @@ function M.normalize(input, descriptor, defaults, dev)
 
 	walk(input, 1)
 	local resolution = resolver.resolve(collection, defaults.cond)
-	local by_name, declared, recipes, origins, key_layers = collection.finish(resolution, defaults.lazy)
+	local by_name, declared, recipes, origins, key_layers, event_layers = collection.finish(resolution, defaults.lazy)
 
 	table.sort(declared, function(left, right)
 		if left.priority ~= right.priority then
@@ -164,6 +165,19 @@ function M.normalize(input, descriptor, defaults, dev)
 
 	for _, spec in ipairs(declared) do
 		visit(spec)
+	end
+
+	for _, spec in ipairs(ordered) do
+		local ok, failure = pcall(function()
+			spec.event = event_recipes.resolve(spec, event_layers[spec.name])
+			local recipe = key_layers[spec.name]
+			if recipe.implicit_lazy then
+				spec.lazy = recipe.default_lazy or #spec.cmd + #spec.event > 0
+			end
+		end)
+		if not ok then
+			error(fields.failure(spec.name, origins[spec.name], failure), 0)
+		end
 	end
 
 	for _, spec in ipairs(ordered) do

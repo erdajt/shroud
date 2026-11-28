@@ -131,9 +131,9 @@ function M.main(value)
 	return value
 end
 
--- triggers validates raw declarations without evaluating generated keys.
+-- triggers validates raw declarations without evaluating generated events or keys.
 local function triggers(value)
-	local commands, events = strings(value.cmd, "command trigger"), strings(value.event, "event trigger")
+	local commands = strings(value.cmd, "command trigger")
 	for _, command in ipairs(commands) do
 		assert(
 			#command <= 80
@@ -147,12 +147,9 @@ local function triggers(value)
 		end
 	end
 
-	for _, event in ipairs(events) do
-		wraith.events.listeners(event)
-	end
-
+	require("wraith.manager.spec_event_recipes").validate(value.event)
 	require("wraith.manager.spec_keys").validate(value.keys)
-	return commands, events
+	return commands
 end
 
 -- revision validates raw selectors before later declarations can replace them.
@@ -170,8 +167,8 @@ end
 -- preflight validates combined selectors and triggers without copying dependency trees.
 function M.preflight(value)
 	local selected = revision(value)
-	local commands, events = triggers(value)
-	return selected, commands, events
+	local commands = triggers(value)
+	return selected, commands
 end
 
 -- declaration validates a raw fragment without evaluating callbacks or traversing child declarations.
@@ -268,7 +265,7 @@ end
 function M.normalize(value, descriptor, dependency, default_lazy, selection)
 	value = M.declaration(value)
 	local source, basename, declared = sources.normalize(value)
-	local selected, commands, events = M.preflight(value)
+	local selected, commands = M.preflight(value)
 	if selection then
 		source = M.copy(selection.source)
 	end
@@ -293,12 +290,12 @@ function M.normalize(value, descriptor, dependency, default_lazy, selection)
 	result.priority = value.priority == nil and 50 or value.priority
 	result.init, result.opts, result.config = value.init, M.copy(value.opts), value.config
 	result.opts_extend = M.copy(value.opts_extend)
-	result.cmd, result.event, result.keys = commands, events, {}
+	result.cmd, result.event, result.keys = commands, {}, {}
 
 	result.module = value.module
 	result.lazy = value.lazy
 	if result.lazy == nil then
-		result.lazy = dependency == true or default_lazy == true or #result.cmd + #result.event > 0
+		result.lazy = dependency == true or default_lazy == true or #result.cmd > 0
 	end
 
 	result.enabled = value.enabled ~= false

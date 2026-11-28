@@ -67,7 +67,6 @@ local invalid = {
 	{ branch = "main", tag = "v1" },
 	{ cmd = { "bad..command" } },
 	{ cmd = false },
-	{ event = false },
 	{ event = { "made_up" } },
 	{ keys = { { keys = "j", action = "noop", mode = false } } },
 	{ keys = { { keys = "j", [1] = false, action = "noop" } } },
@@ -83,6 +82,11 @@ for index, value in ipairs(invalid) do
 end
 assert(calls == 1)
 
+assert(fields.declaration({ name = "tool", event = false }).event == false)
+local event_callback = function()
+	error("event generator evaluated during declaration")
+end
+assert(fields.declaration({ name = "tool", event = event_callback }).event == event_callback)
 assert(fields.declaration({ name = "tool", keys = false }).keys == false)
 assert(fields.declaration({ name = "tool", keys = { { "j", false } } }).keys[1][2] == false)
 local aliases = fields.declaration({

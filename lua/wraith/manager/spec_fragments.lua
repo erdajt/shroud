@@ -3,6 +3,7 @@ local schema = require("wraith.manager.spec")
 local sources = require("wraith.manager.spec_source")
 local options = require("wraith.manager.spec_options")
 local key_recipes = require("wraith.manager.spec_key_recipes")
+local event_recipes = require("wraith.manager.spec_event_recipes")
 local forests = require("wraith.manager.spec_forest")
 local development = require("wraith.manager.spec_development")
 local M = {}
@@ -60,17 +61,20 @@ local function fold(record, fragment)
 		record.raw.opts = raw.opts
 	end
 
-	for _, key in ipairs({ "cmd", "event" }) do
-		if raw[key] ~= nil then
-			record.raw[key], record.lists[key] = record.raw[key] or {}, record.lists[key] or {}
-			local values = type(raw[key]) == "string" and { raw[key] } or raw[key]
-			for _, item in ipairs(values) do
-				if not record.lists[key][item] then
-					record.lists[key][item] = true
-					record.raw[key][#record.raw[key] + 1] = item
-				end
+	if raw.cmd ~= nil then
+		record.raw.cmd, record.lists.cmd = record.raw.cmd or {}, record.lists.cmd or {}
+		local values = type(raw.cmd) == "string" and { raw.cmd } or raw.cmd
+		for _, item in ipairs(values) do
+			if not record.lists.cmd[item] then
+				record.lists.cmd[item] = true
+				record.raw.cmd[#record.raw.cmd + 1] = item
 			end
 		end
+	end
+
+	if raw.event ~= nil then
+		record.event_layers[#record.event_layers + 1] = { value = raw.event }
+		record.raw.event = raw.event
 	end
 
 	if raw.keys ~= nil then
@@ -145,6 +149,7 @@ function M.new(descriptor, settings)
 				extend = {},
 				lists = {},
 				key_layers = {},
+				event_layers = {},
 				origins = {},
 				dependency_only = true,
 				top_only = true,
@@ -167,6 +172,7 @@ function M.new(descriptor, settings)
 				)
 				record.layers = options.capture(record.layers)
 				record.key_layers = key_recipes.capture(record.key_layers)
+				record.event_layers = event_recipes.capture(record.event_layers)
 			end)
 			if not ok then
 				error(fields.failure(name, record.origins, failure), 0)
@@ -209,7 +215,7 @@ function M.new(descriptor, settings)
 	end
 
 	function self.finish(resolution, default_lazy)
-		local by_name, declared, recipes, origins, keys = {}, {}, {}, {}, {}
+		local by_name, declared, recipes, origins, keys, events = {}, {}, {}, {}, {}, {}
 		for _, name in ipairs(forest.order) do
 			self.merged(name)
 		end
@@ -244,6 +250,7 @@ function M.new(descriptor, settings)
 					error(fields.failure(name, record.origins, spec), 0)
 				end
 				recipes[name] = options.capture(record.layers)
+				events[name] = event_recipes.capture(record.event_layers)
 				keys[name] = {
 					layers = key_recipes.capture(record.key_layers),
 					implicit_lazy = record.raw.lazy == nil,
@@ -254,7 +261,7 @@ function M.new(descriptor, settings)
 			end
 		end
 
-		return by_name, declared, recipes, origins, keys
+		return by_name, declared, recipes, origins, keys, events
 	end
 
 	return self
