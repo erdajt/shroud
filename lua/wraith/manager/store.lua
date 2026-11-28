@@ -215,6 +215,11 @@ function M.new(specs, settings, retain_lock)
 		return latest and copy(latest) or nil
 	end
 
+	function api.busy()
+		reconcile()
+		return active ~= nil
+	end
+
 	function api.recover()
 		return require("wraith.manager.store_recover").inspect(config)
 	end
