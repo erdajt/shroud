@@ -283,16 +283,14 @@ function M.on_event(event, data, observed, cohort)
 		end
 	end
 
-	local listeners = {}
-	for _, id in ipairs(state.loader.listeners(selected, event)) do
-		if not existing[id] then
-			listeners[#listeners + 1] = id
+	if event ~= "ready" then
+		local listeners = {}
+		for _, id in ipairs(state.loader.listeners(selected, event)) do
+			if not existing[id] then
+				listeners[#listeners + 1] = id
+			end
 		end
-	end
-	if #listeners > 0 then
-		if event == "ready" then
-			wraith.events.replay_ready(listeners)
-		else
+		if #listeners > 0 then
 			wraith.events.dispatch(event, data, { listeners = listeners })
 		end
 	end
