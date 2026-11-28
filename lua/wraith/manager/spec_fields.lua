@@ -131,10 +131,9 @@ function M.main(value)
 	return value
 end
 
--- triggers validates declarations and resolves defaults only for the final package identity.
-local function triggers(value, name)
-	local commands, events, keys = strings(value.cmd, "command trigger"), strings(value.event, "event trigger"), {}
-	local seen = {}
+-- triggers validates raw declarations without evaluating generated keys.
+local function triggers(value)
+	local commands, events = strings(value.cmd, "command trigger"), strings(value.event, "event trigger")
 	for _, command in ipairs(commands) do
 		assert(
 			#command <= 80
@@ -152,57 +151,8 @@ local function triggers(value, name)
 		wraith.events.listeners(event)
 	end
 
-	for _, key in ipairs(M.array(value.keys == nil and {} or value.keys, "key triggers", 64)) do
-		assert(type(key) == "table", "key trigger requires explicit keys and action")
-		for field in pairs(key) do
-			assert(
-				field == 1
-					or field == 2
-					or field == "keys"
-					or field == "action"
-					or field == "mode"
-					or field == "desc"
-					or field == "description",
-				"unknown key trigger field"
-			)
-		end
-		assert(
-			not (key[1] ~= nil and key.keys ~= nil)
-				and not (key[2] ~= nil and key.action ~= nil)
-				and not (key.desc ~= nil and key.description ~= nil),
-			"duplicate key trigger fields"
-		)
-
-		local mapping = {
-			keys = key.keys == nil and key[1] or key.keys,
-			action = key.action == nil and key[2] or key.action,
-			mode = key.mode == nil and "chat.normal" or key.mode,
-			description = key.description == nil and (key.desc == nil and "load " .. name or key.desc)
-				or key.description,
-		}
-		assert(
-			type(mapping.keys) == "string"
-				and #mapping.keys > 0
-				and #mapping.keys <= 256
-				and not mapping.keys:find("%c"),
-			"invalid key trigger keys"
-		)
-		assert(
-			type(mapping.action) == "function"
-				or type(mapping.action) == "string" and #mapping.action > 0 and #mapping.action <= 256,
-			"key trigger requires an explicit action or function"
-		)
-		assert(
-			type(mapping.mode) == "string" and type(mapping.description) == "string",
-			"invalid key trigger mode or description"
-		)
-		wraith.keymap.validate(mapping.mode, mapping.keys)
-		local identity = mapping.mode .. "\0" .. table.concat(wraith.keymap.parse(mapping.keys), "\0")
-		assert(not seen[identity], "duplicate key trigger: " .. mapping.keys)
-		seen[identity], keys[#keys + 1] = true, mapping
-	end
-
-	return commands, events, keys
+	require("wraith.manager.spec_keys").validate(value.keys)
+	return commands, events
 end
 
 -- revision validates raw selectors before later declarations can replace them.
@@ -220,8 +170,8 @@ end
 -- preflight validates combined selectors and triggers without copying dependency trees.
 function M.preflight(value)
 	local selected = revision(value)
-	local commands, events, keys = triggers(value, value.name or "package")
-	return selected, commands, events, keys
+	local commands, events = triggers(value)
+	return selected, commands, events
 end
 
 -- declaration validates a raw fragment without evaluating callbacks or traversing child declarations.
@@ -318,7 +268,7 @@ end
 function M.normalize(value, descriptor, dependency, default_lazy, selection)
 	value = M.declaration(value)
 	local source, basename, declared = sources.normalize(value)
-	local selected, commands, events, keys = M.preflight(value)
+	local selected, commands, events = M.preflight(value)
 	if selection then
 		source = M.copy(selection.source)
 	end
@@ -343,12 +293,12 @@ function M.normalize(value, descriptor, dependency, default_lazy, selection)
 	result.priority = value.priority == nil and 50 or value.priority
 	result.init, result.opts, result.config = value.init, M.copy(value.opts), value.config
 	result.opts_extend = M.copy(value.opts_extend)
-	result.cmd, result.event, result.keys = commands, events, keys
+	result.cmd, result.event, result.keys = commands, events, {}
 
 	result.module = value.module
 	result.lazy = value.lazy
 	if result.lazy == nil then
-		result.lazy = dependency == true or default_lazy == true or #result.cmd + #result.event + #result.keys > 0
+		result.lazy = dependency == true or default_lazy == true or #result.cmd + #result.event > 0
 	end
 
 	result.enabled = value.enabled ~= false

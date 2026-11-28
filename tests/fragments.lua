@@ -32,9 +32,9 @@ local input = {
 		opts_extend = { "list" },
 		opts = { list = { "last" } },
 		cmd = { "inspect", "status" },
-		keys = { { "<Enter>", "command.help" } },
+		keys = { { "<Enter>", "command.help", mode = "chat.normal" } },
 	},
-	{ name = "tool", keys = { { "<CR>", "command.settings" } }, config = false },
+	{ name = "tool", keys = { { "<CR>", "command.settings", mode = "chat.normal" } }, config = false },
 }
 local graph = schema.normalize(input)
 local tool, library = graph.by_name.tool, graph.by_name.library
@@ -96,7 +96,7 @@ local excluded = schema.normalize({
 })
 assert(#excluded.by_name.tool.dependencies == 0 and excluded.excluded.library.reason == "disabled")
 rejects({ { "owner/tool", branch = "main" }, { name = "tool", tag = "v1" } }, "choose one branch")
-for _, field in ipairs({ "priority", "main", "opts", "cmd", "keys", "opts_extend" }) do
+for _, field in ipairs({ "priority", "main", "opts", "cmd", "opts_extend" }) do
 	local invalid = { "owner/tool" }
 	invalid[field] = false
 	rejects({ invalid, { name = "tool", [field] = field == "priority" and 1 or {} } }, "")

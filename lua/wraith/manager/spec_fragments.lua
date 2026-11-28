@@ -2,6 +2,7 @@ local fields = require("wraith.manager.spec_fields")
 local schema = require("wraith.manager.spec")
 local sources = require("wraith.manager.spec_source")
 local options = require("wraith.manager.spec_options")
+local key_recipes = require("wraith.manager.spec_key_recipes")
 local forests = require("wraith.manager.spec_forest")
 local development = require("wraith.manager.spec_development")
 local M = {}
@@ -72,12 +73,9 @@ local function fold(record, fragment)
 		end
 	end
 
-	for _, key in ipairs(raw.keys or {}) do
-		local mode, sequence = key.mode or "chat.normal", key.keys or key[1]
-		local identity = mode .. "\0" .. table.concat(wraith.keymap.parse(sequence), "\0") .. "\0"
-		record.raw.keys = record.raw.keys or {}
-		local index = record.keys[identity] or #record.raw.keys + 1
-		record.keys[identity], record.raw.keys[index] = index, fields.copy(key)
+	if raw.keys ~= nil then
+		record.key_layers[#record.key_layers + 1] = { value = raw.keys }
+		record.raw.keys = raw.keys
 	end
 
 	for _, name in ipairs(fragment.dependencies) do
@@ -146,7 +144,7 @@ function M.new(descriptor, settings)
 				layers = {},
 				extend = {},
 				lists = {},
-				keys = {},
+				key_layers = {},
 				origins = {},
 				dependency_only = true,
 				top_only = true,
@@ -168,6 +166,7 @@ function M.new(descriptor, settings)
 					"local packages cannot select or pin git revisions"
 				)
 				record.layers = options.capture(record.layers)
+				record.key_layers = key_recipes.capture(record.key_layers)
 			end)
 			if not ok then
 				error(fields.failure(name, record.origins, failure), 0)
@@ -210,7 +209,7 @@ function M.new(descriptor, settings)
 	end
 
 	function self.finish(resolution, default_lazy)
-		local by_name, declared, recipes, origins = {}, {}, {}, {}
+		local by_name, declared, recipes, origins, keys = {}, {}, {}, {}, {}
 		for _, name in ipairs(forest.order) do
 			self.merged(name)
 		end
@@ -245,12 +244,17 @@ function M.new(descriptor, settings)
 					error(fields.failure(name, record.origins, spec), 0)
 				end
 				recipes[name] = options.capture(record.layers)
+				keys[name] = {
+					layers = key_recipes.capture(record.key_layers),
+					implicit_lazy = record.raw.lazy == nil,
+					default_lazy = record.dependency_only or default_lazy == true,
+				}
 				origins[name] = fields.copy(record.origins)
 				by_name[name], declared[#declared + 1] = spec, spec
 			end
 		end
 
-		return by_name, declared, recipes, origins
+		return by_name, declared, recipes, origins, keys
 	end
 
 	return self

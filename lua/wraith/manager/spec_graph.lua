@@ -2,6 +2,7 @@ local fields = require("wraith.manager.spec_fields")
 local fragments = require("wraith.manager.spec_fragments")
 local importer = require("wraith.manager.spec_imports")
 local resolver = require("wraith.manager.spec_resolution")
+local key_recipes = require("wraith.manager.spec_key_recipes")
 local M = {}
 
 function M.normalize(input, descriptor, defaults, dev)
@@ -98,7 +99,7 @@ function M.normalize(input, descriptor, defaults, dev)
 
 	walk(input, 1)
 	local resolution = resolver.resolve(collection, defaults.cond)
-	local by_name, declared, recipes, origins = collection.finish(resolution, defaults.lazy)
+	local by_name, declared, recipes, origins, key_layers = collection.finish(resolution, defaults.lazy)
 
 	table.sort(declared, function(left, right)
 		if left.priority ~= right.priority then
@@ -107,7 +108,7 @@ function M.normalize(input, descriptor, defaults, dev)
 		return left.order < right.order
 	end)
 
-	local ordered, visited, visiting, modules, commands, keys = {}, {}, {}, {}, {}, {}
+	local ordered, visited, visiting, modules, commands = {}, {}, {}, {}, {}
 	local visit
 	local function validate(spec)
 		assert(not visiting[spec.name], "package dependency cycle: " .. spec.name)
@@ -151,13 +152,6 @@ function M.normalize(input, descriptor, defaults, dev)
 			commands[command] = spec.name
 		end
 
-		for _, key in ipairs(spec.keys) do
-			local identity = key.mode .. "\0" .. table.concat(wraith.keymap.parse(key.keys), "\0") .. "\0"
-			if keys[identity] then
-				error(fields.failure(keys[identity], origins[keys[identity]], "duplicate key trigger: " .. key.keys), 0)
-			end
-			keys[identity] = spec.name
-		end
 		ordered[#ordered + 1] = spec
 	end
 
@@ -170,6 +164,31 @@ function M.normalize(input, descriptor, defaults, dev)
 
 	for _, spec in ipairs(declared) do
 		visit(spec)
+	end
+
+	local keys = {}
+	for _, spec in ipairs(ordered) do
+		local ok, failure = pcall(function()
+			local recipe = key_layers[spec.name]
+			spec.keys = key_recipes.resolve(spec, recipe.layers)
+			if recipe.implicit_lazy then
+				spec.lazy = recipe.default_lazy or #spec.cmd + #spec.event + #spec.keys > 0
+			end
+
+			for _, key in ipairs(spec.keys) do
+				local identity = key.mode .. "\0" .. table.concat(wraith.keymap.parse(key.keys), "\0") .. "\0"
+				if keys[identity] then
+					error(
+						fields.failure(keys[identity], origins[keys[identity]], "duplicate key trigger: " .. key.keys),
+						0
+					)
+				end
+				keys[identity] = spec.name
+			end
+		end)
+		if not ok then
+			error(fields.failure(spec.name, origins[spec.name], failure), 0)
+		end
 	end
 
 	local start = {}

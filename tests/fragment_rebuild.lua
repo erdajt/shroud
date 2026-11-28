@@ -1,6 +1,7 @@
 local fragments = require("wraith.manager.spec_fragments")
 local schema = require("wraith.manager.spec")
 local options = require("wraith.manager.spec_options")
+local key_recipes = require("wraith.manager.spec_key_recipes")
 local collection = fragments.new(schema.descriptor)
 local enabled, evaluated = 0, 0
 local parent = collection.add("owner/parent")
@@ -40,10 +41,12 @@ assert(merged.origins[1].index == 2 and merged.origins[2].index == 3)
 assert(table.concat(merged.dependencies, ",") == "scoped-dependency,root-dependency")
 input.opts.list[1] = "changed"
 
-local by_name, declared, recipes, origins = collection.finish()
+local by_name, declared, recipes, origins, keys = collection.finish()
 assert(#declared == 3 and enabled == 1 and evaluated == 0)
 assert(table.concat(options.resolve(by_name.tool, recipes.tool).list, ",") == "scoped,root")
-assert(by_name.tool.keys[1].action == "command.settings" and #by_name.tool.cmd == 2)
+assert(#by_name.tool.keys == 0 and #by_name.tool.cmd == 2)
+local bindings = key_recipes.resolve(by_name.tool, keys.tool.layers)
+assert(#bindings == 5 and bindings[1].action == "command.settings")
 by_name.tool.opts.list[1] = "public change"
 recipes.tool[1].value.scoped = false
 origins.tool[1].module = "public change"

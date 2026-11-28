@@ -69,10 +69,8 @@ local invalid = {
 	{ cmd = false },
 	{ event = false },
 	{ event = { "made_up" } },
-	{ keys = { { keys = "j", action = false } } },
 	{ keys = { { keys = "j", action = "noop", mode = false } } },
 	{ keys = { { keys = "j", [1] = false, action = "noop" } } },
-	{ keys = { { "<Enter>", "command.help" }, { "<CR>", "command.help" } } },
 	{ dependencies = false },
 	{ repo = "owner/tool", url = "https://github.com/owner/tool.git" },
 	{ dir = "/tmp/tool", branch = "main" },
@@ -84,6 +82,14 @@ for index, value in ipairs(invalid) do
 	assert(not pcall(fields.declaration, value), "accepted invalid fragment " .. index)
 end
 assert(calls == 1)
+
+assert(fields.declaration({ name = "tool", keys = false }).keys == false)
+assert(fields.declaration({ name = "tool", keys = { { "j", false } } }).keys[1][2] == false)
+local aliases = fields.declaration({
+	name = "tool",
+	keys = { { "<Enter>", "command.help" }, { "<CR>", "command.settings" } },
+})
+assert(#aliases.keys == 2 and aliases.keys[2][2] == "command.settings")
 
 local bad = {
 	repo = "owner/tool",
