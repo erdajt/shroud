@@ -38,10 +38,13 @@ function M.configure(graph, options)
 	end
 
 	local store = require("wraith.manager.store").new(descriptors, options.storage, graph.retain_lock)
-	local installations = require("wraith.manager.loader_installations").new(graph, store.inspect())
-	local loader = require("wraith.manager.loader").new(graph, installations, runtime)
+	local rows = store.inspect()
+	local installations = require("wraith.manager.loader_installations").new(graph, rows)
+	local loader = require("wraith.manager.loader").new(graph, installations, runtime, function(name)
+		wraith.plugins.call(runtime, "release_startup", name)
+	end)
 	local facade = {}
-	for _, method in ipairs({ "status", "plan", "execute", "cancel", "load", "unload" }) do
+	for _, method in ipairs({ "status", "plan", "execute", "cancel", "retry", "load", "unload" }) do
 		facade[method] = function(...)
 			return wraith.plugins.call(runtime, method, ...)
 		end
@@ -49,8 +52,30 @@ function M.configure(graph, options)
 
 	local view = require("wraith.manager.view").new(facade, options.ui)
 	state = { graph = graph, store = store, loader = loader, installations = installations, view = view }
-	wraith.modules.provider(loader.resolver(M.load))
-	loader.initialize()
+	local current = state
+	for _, row in ipairs(rows) do
+		if not row.path and not (options.install and options.install.missing == false) then
+			assert(
+				wraith.capabilities.owned_registration_release and wraith.capabilities.metadata_event_listeners,
+				"automatic package installation requires registration release and metadata listeners; update wraith"
+			)
+			state.triggers = require("wraith.manager.startup_triggers").new(graph, M.trigger)
+			state.startup = require("wraith.manager.startup").new(graph, store, loader, M.release_startup, function()
+				if state == current then
+					view.refresh()
+				end
+			end)
+			break
+		end
+	end
+	wraith.modules.provider(loader.resolver(M.load, function()
+		if current.startup then
+			current.startup.check()
+		end
+	end))
+	if not state.startup then
+		loader.initialize()
+	end
 
 	local events, event_names = {}, {}
 	for _, spec in ipairs(graph.ordered) do
@@ -67,7 +92,9 @@ function M.configure(graph, options)
 		wraith.events.on(event, function(ctx)
 			local cohort, states = {}, loader.states()
 			for _, name in ipairs(events[event]) do
-				if states[name].managed and not states[name].loaded then
+				if
+					not states[name].loaded and (states[name].managed or current.startup and current.startup.pending())
+				then
 					cohort[#cohort + 1] = { name = name, identity = loader.identity(name) }
 				end
 			end
@@ -75,7 +102,20 @@ function M.configure(graph, options)
 				return
 			end
 
-			local data, before = ctx.data, wraith.events.listeners(event)
+			local data, before = copy(ctx.data), wraith.events.listeners(event)
+			if current.startup and current.startup.pending() then
+				local names = {}
+				for _, member in ipairs(cohort) do
+					names[#names + 1] = member.name
+				end
+				current.startup.queue(function()
+					for _, member in ipairs(cohort) do
+						member.identity = loader.identity(member.name)
+					end
+					M.on_event(event, data, before, cohort)
+				end, names, ctx)
+				return
+			end
 			wraith.schedule(function()
 				wraith.plugins.call(runtime, "on_event", event, data, before, cohort)
 			end)
@@ -95,6 +135,16 @@ function M.configure(graph, options)
 	wraith.commands.create("packages.cancel", function()
 		M.cancel()
 	end, "cancel package operation")
+	wraith.commands.create("packages.retry", function()
+		M.retry()
+	end, "retry pending package startup")
+
+	if state.startup then
+		wraith.schedule(function()
+			current.startup.step()
+		end)
+		return
+	end
 
 	local function eager(index)
 		local name = graph.start[index]
@@ -163,20 +213,57 @@ function M.status()
 		}
 	end
 
-	return { packages = rows, operation = state.store.status() }
+	return {
+		packages = rows,
+		operation = state.store.status(),
+		starting = state.startup and state.startup.pending() or false,
+		pending_actions = state.startup and state.startup.queued() or 0,
+	}
+end
+
+function M.release_startup(name)
+	if state and state.triggers then
+		state.triggers.release(name)
+	end
 end
 
 function M.load(name)
 	assert(state, "package manager is not configured")
 	require_active(name)
+	assert(state.graph.by_name[name], "unknown package: " .. tostring(name))
 	state.loader.refresh(state.store.inspect())
+	if state.startup and state.startup.pending() then
+		if not state.startup.available() then
+			local spec = state.graph.by_name[name]
+			assert(
+				spec.source.kind ~= "local" or state.loader.available(name),
+				"local package directory is missing: " .. tostring(spec.source.dir)
+			)
+			state.startup.queue(function()
+				M.load(name)
+			end, { name })
+			wraith.schedule(function()
+				wraith.notify("package " .. name .. " queued until startup completes")
+			end)
+			return
+		end
+	end
 
 	local before = ready.capture()
 	state.loader.load(name)
 	ready.replay(before)
 end
 
-function M.trigger(name, kind, data)
+function M.trigger(name, kind, data, context)
+	if state.startup and state.startup.pending() then
+		data, context = copy(data), copy(context)
+		assert(#wraith.json.encode(data) <= 131072, "queued package trigger exceeds 128 kib")
+		state.startup.queue(function()
+			M.trigger(name, kind, data, context)
+		end, { name }, context or data.context)
+		wraith.notify("package " .. name .. " queued until startup completes")
+		return
+	end
 	M.load(name)
 	state.loader.trigger(name, kind, data)
 end
@@ -215,18 +302,29 @@ end
 
 function M.unload(name)
 	assert(state, "package manager is not configured")
+	assert(
+		not state.startup or not state.startup.pending(),
+		"package startup is pending; use /packages.cancel before unloading"
+	)
 	require_active(name)
 	state.loader.unload(name)
 end
 
 function M.unload_all()
 	assert(state, "package manager is not configured")
+	if state.startup then
+		state.startup.cancel()
+	end
 	state.store.cancel()
 	state.loader.unload_all()
 end
 
 function M.plan(action, names)
 	assert(state, "package manager is not configured")
+	assert(
+		not state.startup or not state.startup.pending(),
+		"package startup is pending; use /packages.retry or /packages.cancel"
+	)
 	if names ~= nil then
 		names = fields.array(names, "package names", math.huge)
 		assert(#names > 0, "choose at least one package")
@@ -241,6 +339,10 @@ end
 
 function M.execute(id)
 	assert(state, "package manager is not configured")
+	assert(
+		not state.startup or not state.startup.pending(),
+		"package startup is pending; use /packages.retry or /packages.cancel"
+	)
 	local current = state
 	return current.store.execute(id, function()
 		if state == current then
@@ -262,7 +364,21 @@ end
 
 function M.cancel(id)
 	assert(state, "package manager is not configured")
+	if state.startup then
+		if id ~= nil then
+			local operation = state.store.status()
+			assert(operation and operation.id == id, "unknown package operation")
+		end
+		local cancelled = state.startup.cancel()
+		local stopped = state.store.cancel(id)
+		return cancelled or stopped
+	end
 	return state.store.cancel(id)
+end
+
+function M.retry()
+	assert(state and state.startup, "no pending package startup")
+	state.startup.retry()
 end
 
 function M.recover()

@@ -14,22 +14,15 @@ local function loaded()
 	return result
 end
 
-function M.new(graph, installations, runtime)
+function M.new(graph, installations, runtime, before_init)
 	assert(
-		wraith.capabilities.plugins_state and wraith.capabilities.plugins_unload_many,
-		"package lifecycle requires plugin state and grouped unload; update wraith"
+		wraith.capabilities.plugins_state
+			and wraith.capabilities.plugins_unload_many
+			and wraith.capabilities.owned_registration_release,
+		"package lifecycle requires plugin state, grouped unload and registration release; update wraith"
 	)
+	assert(wraith.capabilities.owned_event_listeners, "package events require owned listener snapshots; update wraith")
 	local self, names, generation = {}, {}, 0
-	local watched, event_names = { ready = true }, { "ready" }
-	for _, spec in ipairs(graph.ordered) do
-		for _, event in ipairs(spec.event) do
-			if not watched[event] then
-				watched[event] = true
-				event_names[#event_names + 1] = event
-			end
-		end
-	end
-	table.sort(event_names)
 
 	for _, spec in ipairs(graph.ordered) do
 		local chosen = installations.get(spec.name)
@@ -64,6 +57,10 @@ function M.new(graph, installations, runtime)
 				return identity_token
 			end
 
+			function init.listeners(event)
+				return wraith.events.listeners(event, { owned = true })
+			end
+
 			function init.arm()
 				for _, command in ipairs(spec.cmd) do
 					wraith.commands.create(command, function(ctx)
@@ -72,7 +69,8 @@ function M.new(graph, installations, runtime)
 							"trigger",
 							spec.name,
 							"command",
-							{ name = command, argument = ctx.argument }
+							{ name = command, argument = ctx.argument },
+							ctx
 						)
 					end, "load " .. spec.name, { arguments = true })
 				end
@@ -86,11 +84,11 @@ function M.new(graph, installations, runtime)
 
 			function init.disarm()
 				for _, command in ipairs(spec.cmd) do
-					wraith.commands.delete(command)
+					wraith.commands.release(command)
 				end
 
 				for _, key in ipairs(spec.keys) do
-					wraith.keymap.del(key.mode, key.keys)
+					wraith.keymap.release(key.mode, key.keys)
 				end
 			end
 
@@ -121,18 +119,10 @@ function M.new(graph, installations, runtime)
 		end
 
 		package.preload[identity.activation] = function()
-			local activation, main, pending_cleanup, subscriptions = {}, nil, nil, {}
+			local activation, main, pending_cleanup = {}, nil, nil
 
 			function activation.setup()
 				main, pending_cleanup = nil, nil
-				local previous = {}
-				for _, event in ipairs(event_names) do
-					previous[event] = {}
-					for _, id in ipairs(wraith.events.listeners(event)) do
-						previous[event][id] = true
-					end
-				end
-
 				wraith.plugins.depend(runtime)
 				for _, dependency in ipairs(spec.dependencies) do
 					wraith.plugins.depend(names[dependency].activation)
@@ -156,15 +146,6 @@ function M.new(graph, installations, runtime)
 
 				for _, key in ipairs(spec.keys) do
 					wraith.keymap.set(key.mode, key.keys, key.action, key.description)
-				end
-
-				for _, event in ipairs(event_names) do
-					subscriptions[event] = {}
-					for _, id in ipairs(wraith.events.listeners(event)) do
-						if not previous[event][id] then
-							subscriptions[event][#subscriptions[event] + 1] = id
-						end
-					end
 				end
 
 				if pending_cleanup then
@@ -203,7 +184,7 @@ function M.new(graph, installations, runtime)
 			end
 
 			function activation.listeners(event)
-				return copy(subscriptions[event] or {})
+				return wraith.events.listeners(event, { owned = true })
 			end
 
 			function activation.key(index, ctx)
@@ -217,6 +198,8 @@ function M.new(graph, installations, runtime)
 			function activation.defer_key(index, ctx)
 				wraith.schedule(function(current)
 					assert(ctx.target == current.target, "lazy key target changed before activation completed")
+					local previous, session = ctx.session or {}, current.session or {}
+					assert(previous.id == session.id, "lazy key session changed before activation completed")
 					activation.key(index, ctx)
 				end)
 			end
@@ -231,6 +214,9 @@ function M.new(graph, installations, runtime)
 		if wraith.plugins.state(identity) ~= nil then
 			return
 		end
+		if before_init then
+			before_init(name)
+		end
 
 		local before = ready.capture()
 		package.loaded[identity] = nil
@@ -239,12 +225,15 @@ function M.new(graph, installations, runtime)
 	end
 
 	-- resolver binds selected modules to this loader's actual activation identities.
-	function self.resolver(activate)
+	function self.resolver(activate, check)
 		local choose = modules.new(graph, installations, names, wraith.paths.stdpath("config"))
 		return function(name)
 			local chosen = choose(name)
 			if not chosen then
 				return
+			end
+			if check then
+				check()
 			end
 
 			local binding = chosen.binding
@@ -283,6 +272,21 @@ function M.new(graph, installations, runtime)
 		end
 	end
 
+	-- initialize_one skips lifecycles already accepted by a previous startup step.
+	function self.initialize_one()
+		for _, spec in ipairs(graph.ordered) do
+			if wraith.plugins.state(names[spec.name].init) == nil then
+				ensure_init(spec.name)
+				return true
+			end
+		end
+		return false
+	end
+
+	function self.available(name)
+		return installations.get(name).path ~= nil
+	end
+
 	function self.states()
 		local active, result = loaded(), {}
 		for name, identity in pairs(names) do
@@ -319,8 +323,12 @@ function M.new(graph, installations, runtime)
 				collect(dependency)
 			end
 
-			for _, id in ipairs(wraith.plugins.call(names[name].activation, "listeners", event)) do
-				selected[id] = true
+			for _, identity in ipairs({ names[name].init, names[name].activation }) do
+				if wraith.plugins.state(identity) == "loaded" then
+					for _, id in ipairs(wraith.plugins.call(identity, "listeners", event)) do
+						selected[id] = true
+					end
+				end
 			end
 		end
 

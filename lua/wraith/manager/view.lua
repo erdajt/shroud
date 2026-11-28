@@ -30,6 +30,7 @@ function M.new(manager, options)
 
 	local keys = {
 		refresh = "r",
+		retry = "t",
 		install = "i",
 		update = "u",
 		restore = "s",
@@ -185,6 +186,9 @@ function M.new(manager, options)
 			refresh = function()
 				api.refresh()
 			end,
+			retry = function()
+				manager.retry()
+			end,
 			close = function()
 				api.close()
 			end,
@@ -302,10 +306,20 @@ function M.new(manager, options)
 		rows = status.packages
 		local operation = status.operation
 		local lines = { "packages" .. (operation and " · " .. text(operation.state, 128) or ""), "", "" }
+		if status.starting then
+			lines[1] = lines[1] .. " · startup pending"
+		end
+		if status.pending_actions and status.pending_actions > 0 then
+			lines[1] = lines[1] .. " · " .. status.pending_actions .. " queued"
+		end
+		if status.starting or status.pending_actions and status.pending_actions > 0 then
+			lines[3] = "/packages.retry to resume · /packages.cancel to discard queued actions"
+		end
 		local spans, column = {}, 0
 		for _, item in ipairs({
 			{ "close", "hint_quit" },
 			{ "refresh", "hint_refresh" },
+			{ "retry", "hint_refresh" },
 			{ "cancel", "hint_cancel" },
 			{ "install", "accent" },
 			{ "update", "accent" },

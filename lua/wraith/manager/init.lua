@@ -6,11 +6,18 @@ function M.setup(specs, options)
 	assert(type(options) == "table", "manager options must be a table")
 	for key in pairs(options) do
 		assert(
-			key == "ui" or key == "storage" or key == "defaults" or key == "dev",
+			key == "ui" or key == "storage" or key == "defaults" or key == "dev" or key == "install",
 			"unknown manager option: " .. tostring(key)
 		)
 	end
+	if options.install ~= nil then
+		assert(type(options.install) == "table", "install options must be a table")
+		for key, value in pairs(options.install) do
+			assert(key == "missing" and type(value) == "boolean", "install only accepts missing = boolean")
+		end
+	end
 
+	local install = options.install and { missing = options.install.missing }
 	for _, name in ipairs(wraith.plugins.list()) do
 		assert(name ~= runtime, "package manager is already configured")
 	end
@@ -21,9 +28,10 @@ function M.setup(specs, options)
 		"managed packages exceed available lifecycle capacity"
 	)
 
+	local configured = require("wraith.manager.spec_fields").copy(options)
+	configured.install = install
 	wraith.plugins.load(runtime, {}, { dependency = false })
-	local ok, err =
-		pcall(wraith.plugins.call, runtime, "configure", graph, require("wraith.manager.spec_fields").copy(options))
+	local ok, err = pcall(wraith.plugins.call, runtime, "configure", graph, configured)
 	if not ok then
 		local unloaded, failure = pcall(wraith.plugins.unload, runtime)
 		if not unloaded then
@@ -46,6 +54,7 @@ for _, method in ipairs({
 	"update",
 	"restore",
 	"cancel",
+	"retry",
 	"recover",
 	"open",
 }) do

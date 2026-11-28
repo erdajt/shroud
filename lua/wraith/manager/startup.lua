@@ -17,6 +17,10 @@ function M.new(graph, store, loader, release, changed)
 		return false
 	end
 
+	function self.queued()
+		return #receipts.pending()
+	end
+
 	function self.wake(retry)
 		if self.pending() then
 			wraith.events.dispatch(event, { retry = retry == true }, { listeners = { marker } })
