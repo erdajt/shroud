@@ -24,7 +24,7 @@ installed-only configurations keep their existing setup timing. current selectio
 
 ## queued actions
 
-commands, keys, events and explicit load requests can wait for startup. at most 16 actions are retained. commands keep their original arguments; truncated arguments and oversized contexts are rejected before queuing. keys and events retain their original context. all queued actions check package lifecycle identity before executing. input-bound actions also check the original session and target.
+commands, keys, events and explicit load requests can wait for startup. at most 16 actions are retained. commands keep their original arguments; truncated arguments and oversized contexts are rejected before queuing. keys and events retain their original context. all queued actions check package lifecycle identity before executing. patterned events wait for matching and startup in either completion order, then validate only their selected original candidates; a package missing at arrival must have the completed startup identity before replay. input-bound actions also check the original session and target.
 
 action receipts belong to the manager runtime. a successful, accepted action consumes its receipt. failed, rejected or discarded callbacks leave it pending. a duplicate scheduled callback skips an already consumed receipt. late ready subscribers receive the host's normal ready replay.
 
@@ -34,14 +34,14 @@ action receipts belong to the manager runtime. a successful, accepted action con
 | --- | --- |
 | `/packages` | inspect package installation and operation status |
 | `/packages.retry` or `t` in the package view | reconcile current disk state and retry pending startup or retained actions |
-| `/packages.cancel` | cancel the active startup operation and discard queued actions |
+| `/packages.cancel` | cancel the active package operation and discard startup and patterned event actions |
 | `/reload` | create a fresh runtime and select current installed sources |
 
 there is no automatic refetch loop after failure. retry reads current disk state before planning a new installation. if publication already reached disk, startup can continue without downloading it again. lock conflicts and uncertain publication results are inspected against the current source, selector and pin before a new plan is accepted.
 
 while startup owns the installation, explicit install, update, restore and per-package unload requests report that startup must finish or be cancelled first. cancellation retains accepted initialization and installed files. it removes temporary bindings and pending actions; late worker completion cannot replay them.
 
-`require("shroud").retry()` and `.cancel()` provide the same controls. `.status().starting` reports whether the startup barrier is still present. `.status().pending_actions` counts retained actions, including retries left after that barrier finishes.
+`require("shroud").retry()` and `.cancel()` provide the same controls. `.status().starting` reports whether the startup barrier is still present. `.status().pending_actions` counts retained actions, including retries left after that barrier finishes and ordinary [patterned event receipts](events.md#delivery-and-retry) without startup. retry reuses completed matches; cancellation releases their resources.
 
 [lazy key placeholders](keys.md#shared-keys-and-ownership) remain after cancellation. pressing one can load installed members, but never restarts cancelled installation. command placeholders belong to startup and are removed separately.
 

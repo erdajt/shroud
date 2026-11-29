@@ -31,7 +31,7 @@ fragments follow declaration order, including imports and nested dependencies. t
 | `opts_extend` | dotted paths whose lists append; inherited by later fragments |
 | `dependencies` | names combine in first-seen order; nested declarations also merge |
 | `cmd` | triggers combine in first-seen order |
-| `event` | lists append unique names; `false` resets; generators mutate or replace |
+| `event` | exact names and custom subject patterns; lists append unique entries; `false` resets; generators mutate or replace |
 | `keys` | later action replaces the same normalized key and mode |
 | `init`, `config`, `enabled`, `cond`, `lazy`, `module`, `priority`, `main`, `pin`, `dir`, `dev` | last supplied value wins |
 
@@ -143,8 +143,10 @@ set per-plugin `dev` or setup `dev.path`, `dev.patterns` and `dev.fallback` to s
 
 path callbacks receive a detached merged snapshot. cond and enabled snapshots include the selected local directory and development state. init, opts and config receive normalized source metadata; declared remote revision intent remains separate from the local source used for activation.
 
-## pending installation work
+## pending actions
 
-[installation selection](sources.md) and continuation delivery are separate. the private continuation module retains pending work as owned event subscriptions, with at most 16 receipts. waking an operation only schedules an attempt; the attempt must inspect current installation state before loading code. [startup installation](startup.md) uses these receipts for early actions and a separate owned subscription to retain its initialization barrier.
+[installation selection](sources.md) and continuation delivery are separate. the private continuation module retains pending work as owned event subscriptions, with at most 16 receipts. waking an operation only schedules an attempt; the attempt must inspect current installation state before loading code. [startup installation](startup.md) uses these receipts for early actions and a separate owned subscription to retain its initialization barrier. [patterned events](events.md#delivery-and-retry) use the same receipt limit and retain their matcher resources until accepted consumption or cancellation. readiness checks can wait for matching, startup or both without scheduling a polling loop.
 
-attempts run under the normal callback budget. accepted completion removes the receipt; a failed or rejected callback restores it and rolls back staged host changes. duplicate scheduled attempts skip a consumed receipt. already queued attempts can retry after failure or rejection; the module schedules no new retry itself. discarded schedules leave work pending for `/packages.retry` or cancellation. unload removes the owning runtime's work. these receipts do not guarantee durable delivery or undo external effects performed by plugin code.
+attempts run under the normal callback budget. accepted completion removes the receipt; a failed or rejected callback restores it and rolls back staged host changes. duplicate scheduled attempts skip a consumed receipt. already queued attempts can retry after failure or rejection; the module schedules no new retry itself. discarded schedules leave work pending for `/packages.retry` or cancellation. `unload_all` and manager runtime retirement remove its pending work; per-package unload can leave a stale occurrence for explicit cancellation. these receipts do not guarantee durable delivery or undo external effects performed by plugin code.
+
+resource-backed attempts stage listener removal and resource release before activation. failed or rejected attempts restore both. `/packages.retry` wakes retained startup and ordinary event work; `/packages.cancel` and `unload_all` discard both. an explicit cancellation id must match the current package operation before any action is removed. `.status().pending_actions` includes all retained receipts.
