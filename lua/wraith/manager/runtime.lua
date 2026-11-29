@@ -1,5 +1,6 @@
 local fields = require("wraith.manager.spec_fields")
 local ready = require("wraith.manager.loader_ready")
+local receipts = require("wraith.manager.install_continuations")
 local copy = fields.copy
 local M, state = {}, nil
 local runtime = "wraith.manager.runtime"
@@ -79,50 +80,8 @@ function M.configure(graph, options)
 		loader.initialize()
 	end
 
-	local events, event_names = {}, {}
-	for _, spec in ipairs(graph.ordered) do
-		for _, event in ipairs(spec.event) do
-			if not events[event] then
-				events[event] = {}
-				event_names[#event_names + 1] = event
-			end
-			events[event][#events[event] + 1] = spec.name
-		end
-	end
-	table.sort(event_names)
-	for _, event in ipairs(event_names) do
-		wraith.events.on(event, function(ctx)
-			local cohort, states = {}, loader.states()
-			for _, name in ipairs(events[event]) do
-				if
-					not states[name].loaded and (states[name].managed or current.startup and current.startup.pending())
-				then
-					cohort[#cohort + 1] = { name = name, identity = loader.identity(name) }
-				end
-			end
-			if #cohort == 0 then
-				return
-			end
-
-			local data, before = copy(ctx.data), wraith.events.listeners(event)
-			if current.startup and current.startup.pending() then
-				local names = {}
-				for _, member in ipairs(cohort) do
-					names[#names + 1] = member.name
-				end
-				current.startup.queue(function()
-					for _, member in ipairs(cohort) do
-						member.identity = loader.identity(member.name)
-					end
-					M.on_event(event, data, before, cohort)
-				end, names, ctx)
-				return
-			end
-			wraith.schedule(function()
-				wraith.plugins.call(runtime, "on_event", event, data, before, cohort)
-			end)
-		end)
-	end
+	state.events =
+		require("wraith.manager.event_coordinator").new(graph.event_groups, loader, state.startup, M.on_event)
 
 	wraith.commands.create("packages", function()
 		view.open()
@@ -139,7 +98,7 @@ function M.configure(graph, options)
 	end, "cancel package operation")
 	wraith.commands.create("packages.retry", function()
 		M.retry()
-	end, "retry pending package startup")
+	end, "retry pending package startup or actions")
 
 	if state.startup then
 		wraith.schedule(function()
@@ -219,7 +178,7 @@ function M.status()
 		packages = rows,
 		operation = state.store.status(),
 		starting = state.startup and state.startup.pending() or false,
-		pending_actions = state.startup and state.startup.queued() or 0,
+		pending_actions = #receipts.pending(),
 	}
 end
 
@@ -315,30 +274,49 @@ function M.trigger(name, kind, data, context)
 	state.loader.trigger(name, kind, data)
 end
 
-function M.on_event(event, data, observed, cohort)
+function M.on_event(envelope, cohort)
 	assert(state, "package manager is not configured")
 	state.loader.refresh(state.store.inspect())
-	local before, selected, existing = ready.capture(), {}, {}
-	for _, id in ipairs(observed) do
-		existing[id] = true
+	local function validate(member)
+		assert(
+			state.loader.identity(member.name) == member.identity,
+			"package event lifecycle changed: " .. member.name
+		)
+	end
+	if envelope.patterned then
+		for _, member in ipairs(cohort) do
+			validate(member)
+		end
 	end
 
+	local before, selected, existing = ready.capture(), {}, {}
+	for _, id in ipairs(envelope.observed) do
+		existing[id] = true
+	end
 	for _, member in ipairs(cohort) do
-		if state.loader.identity(member.name) == member.identity then
+		if envelope.patterned then
+			validate(member)
+		end
+		if envelope.patterned or state.loader.identity(member.name) == member.identity then
 			state.loader.load(member.name)
 			selected[#selected + 1] = member.name
 		end
 	end
+	if envelope.patterned then
+		for _, member in ipairs(cohort) do
+			validate(member)
+		end
+	end
 
-	if event ~= "ready" then
+	if envelope.event ~= "ready" then
 		local listeners = {}
-		for _, id in ipairs(state.loader.listeners(selected, event)) do
+		for _, id in ipairs(state.loader.listeners(selected, envelope.event)) do
 			if not existing[id] then
 				listeners[#listeners + 1] = id
 			end
 		end
 		if #listeners > 0 then
-			wraith.events.dispatch(event, data, { listeners = listeners })
+			wraith.events.dispatch(envelope.event, envelope.data, { listeners = listeners, match = envelope.match })
 		end
 	end
 
@@ -359,6 +337,8 @@ function M.unload_all()
 	assert(state, "package manager is not configured")
 	if state.startup then
 		state.startup.cancel()
+	else
+		receipts.cancel_all()
 	end
 	state.store.cancel()
 	state.loader.unload_all()
@@ -409,22 +389,32 @@ end
 
 function M.cancel(id)
 	assert(state, "package manager is not configured")
-	if state.startup then
-		if id ~= nil then
-			local operation = state.store.status()
-			assert(operation and operation.id == id, "unknown package operation")
-		end
-		local cancelled = state.startup.cancel()
-		local stopped = state.store.cancel(id)
-		M.reconcile_keys()
-		return cancelled or stopped
+	if id ~= nil then
+		local operation = state.store.status()
+		assert(operation and operation.id == id, "unknown package operation")
 	end
-	return state.store.cancel(id)
+
+	local cancelled = #receipts.pending() > 0
+	if state.startup then
+		cancelled = state.startup.cancel() or cancelled
+	else
+		receipts.cancel_all()
+	end
+	local stopped = state.store.cancel(id)
+	M.reconcile_keys()
+	return cancelled or stopped
 end
 
 function M.retry()
-	assert(state and state.startup, "no pending package startup")
-	state.startup.retry()
+	assert(state, "package manager is not configured")
+	assert(
+		state.startup and state.startup.pending() or #receipts.pending() > 0,
+		"no pending package startup or actions"
+	)
+	if state.startup then
+		state.startup.retry()
+	end
+	state.events.retry()
 end
 
 function M.recover()

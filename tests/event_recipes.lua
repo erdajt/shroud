@@ -77,6 +77,11 @@ assert(table.concat(
 	","
 ) == "test.after,test.final")
 
+local patterned = resolve("test.event pattern")
+assert(#patterned == 1 and patterned[1].event == "test.event" and patterned[1].pattern == "pattern")
+assert(resolve({ event = "ready" })[1] == "ready")
+assert(table.concat(resolve({ "ready", { "test.nested" } }), ",") == "ready,test.nested")
+
 local invalid = {
 	true,
 	42,
@@ -84,14 +89,11 @@ local invalid = {
 	"unknown_native_event",
 	"test.new\nline",
 	string.rep("x", 129) .. ".event",
-	"test.event pattern",
-	{ event = "ready" },
 	{ event = "ready", pattern = "*" },
 	{ [2] = "ready" },
 	{ "ready", named = "test.event" },
 	{ "ready", false },
 	{ "ready", function() end },
-	{ "ready", { "test.nested" } },
 }
 local cycle = {}
 cycle[1] = cycle

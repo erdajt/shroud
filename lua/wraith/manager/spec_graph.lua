@@ -20,7 +20,8 @@ function M.normalize(input, descriptor, defaults, dev)
 	defaults = fields.copy(defaults)
 
 	local settings = require("wraith.manager.spec_development").settings(dev)
-	local collection = fragments.new(descriptor, settings)
+	local validate_pattern = require("wraith.manager.spec_events").validator()
+	local collection = fragments.new(descriptor, settings, validate_pattern)
 	local imports, tables = importer.new(), {}
 	local count = 0
 	local walk
@@ -169,7 +170,7 @@ function M.normalize(input, descriptor, defaults, dev)
 
 	for _, spec in ipairs(ordered) do
 		local ok, failure = pcall(function()
-			spec.event = event_recipes.resolve(spec, event_layers[spec.name])
+			spec.event = event_recipes.resolve(spec, event_layers[spec.name], validate_pattern)
 			local recipe = key_layers[spec.name]
 			if recipe.implicit_lazy then
 				spec.lazy = recipe.default_lazy or #spec.cmd + #spec.event > 0
@@ -179,6 +180,8 @@ function M.normalize(input, descriptor, defaults, dev)
 			error(fields.failure(spec.name, origins[spec.name], failure), 0)
 		end
 	end
+
+	local event_groups = require("wraith.manager.event_groups").new({ ordered = ordered, origins = origins })
 
 	for _, spec in ipairs(ordered) do
 		local ok, failure = pcall(function()
@@ -202,6 +205,7 @@ function M.normalize(input, descriptor, defaults, dev)
 
 	local graph = {
 		ordered = ordered,
+		event_groups = event_groups,
 		by_name = by_name,
 		options = recipes,
 		origins = origins,

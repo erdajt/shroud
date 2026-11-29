@@ -1,46 +1,28 @@
 local fields = require("wraith.manager.spec_fields")
+local events = require("wraith.manager.spec_events")
 local M = {}
 
--- names validates exact host events before folding repeated declarations.
-local function names(value, limit)
-	if type(value) == "string" then
-		value = { value }
-	end
-
-	local result, seen = {}, {}
-	for _, name in ipairs(fields.array(value, "event declarations", limit)) do
-		assert(
-			type(name) == "string" and #name > 0 and #name <= 128 and not name:find("%c"),
-			"event declarations require exact event names"
-		)
-		wraith.events.listeners(name)
-		if not seen[name] then
-			seen[name], result[#result + 1] = true, name
-		end
-	end
-	return result
-end
-
 -- validate detaches a raw declaration without evaluating generators.
-function M.validate(value)
+function M.validate(value, validate_pattern)
 	if value == nil or value == false or type(value) == "function" then
 		return value
 	end
 
 	value = fields.copy(value)
-	names(value, 64)
+	events.normalize(value, 64, validate_pattern)
 	return value
 end
 
 -- capture validates all layers before a later false can discard their generators.
-function M.capture(layers)
+function M.capture(layers, validate_pattern)
+	validate_pattern = validate_pattern or events.validator()
 	local result = {}
 	for index, layer in ipairs(fields.array(layers, "event layers", 256)) do
 		assert(type(layer) == "table", "event layer must be a table")
 		for key in pairs(layer) do
 			assert(key == "value", "unknown event layer field: " .. tostring(key))
 		end
-		local ok, value = pcall(M.validate, layer.value)
+		local ok, value = pcall(M.validate, layer.value, validate_pattern)
 		if not ok then
 			error("event layer " .. index .. ": " .. tostring(value), 0)
 		end
@@ -50,8 +32,9 @@ function M.capture(layers)
 end
 
 -- resolve evaluates surviving recipes and keeps their inherited lists detached.
-function M.resolve(spec, layers)
-	layers = M.capture(layers)
+function M.resolve(spec, layers, validate_pattern)
+	validate_pattern = validate_pattern or events.validator()
+	layers = M.capture(layers, validate_pattern)
 	local first = 1
 	for index, layer in ipairs(layers) do
 		if layer.value == false then
@@ -69,19 +52,23 @@ function M.resolve(spec, layers)
 				if returned ~= nil and returned ~= false then
 					inherited = returned
 				end
-				return names(inherited, 512)
+				return events.normalize(inherited, 512, validate_pattern)
 			end
 			if value == nil then
 				return result
 			end
 
-			local combined, seen = fields.copy(result), {}
-			for _, name in ipairs(combined) do
-				seen[name] = true
-			end
-			for _, name in ipairs(names(value, 64)) do
-				if not seen[name] then
-					seen[name], combined[#combined + 1] = true, name
+			local incoming = events.normalize(value, 64, validate_pattern)
+			local combined, seen = {}, {}
+			for _, declarations in ipairs({ result, incoming }) do
+				for _, declaration in ipairs(declarations) do
+					local name = type(declaration) == "string" and declaration or declaration.event
+					local pattern = type(declaration) == "table" and declaration.pattern or false
+					seen[name] = seen[name] or {}
+					if not seen[name][pattern] then
+						seen[name][pattern] = true
+						combined[#combined + 1] = fields.copy(declaration)
+					end
 				end
 			end
 			assert(#combined <= 512, "resolved event declarations exceed 512")

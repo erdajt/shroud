@@ -132,7 +132,7 @@ function M.main(value)
 end
 
 -- triggers validates raw declarations without evaluating generated events or keys.
-local function triggers(value)
+local function triggers(value, validate_pattern)
 	local commands = strings(value.cmd, "command trigger")
 	for _, command in ipairs(commands) do
 		assert(
@@ -147,7 +147,7 @@ local function triggers(value)
 		end
 	end
 
-	require("wraith.manager.spec_event_recipes").validate(value.event)
+	require("wraith.manager.spec_event_recipes").validate(value.event, validate_pattern)
 	require("wraith.manager.spec_keys").validate(value.keys)
 	return commands
 end
@@ -165,14 +165,14 @@ local function revision(value)
 end
 
 -- preflight validates combined selectors and triggers without copying dependency trees.
-function M.preflight(value)
+function M.preflight(value, validate_pattern)
 	local selected = revision(value)
-	local commands = triggers(value)
+	local commands = triggers(value, validate_pattern)
 	return selected, commands
 end
 
 -- declaration validates a raw fragment without evaluating callbacks or traversing child declarations.
-function M.declaration(value)
+function M.declaration(value, validate_pattern)
 	if type(value) == "string" then
 		value = { repo = value }
 	end
@@ -191,7 +191,7 @@ function M.declaration(value)
 	assert(value.pin == nil or type(value.pin) == "boolean", "pin must be boolean")
 	assert(value.optional == nil or type(value.optional) == "boolean", "optional must be boolean")
 
-	local selected = M.preflight(value)
+	local selected = M.preflight(value, validate_pattern)
 	local repo = value.repo
 	if repo == nil then
 		repo = value[1]
@@ -262,10 +262,10 @@ function M.declaration(value)
 end
 
 -- normalize resolves one validated merged declaration and evaluates enabled once.
-function M.normalize(value, descriptor, dependency, default_lazy, selection)
-	value = M.declaration(value)
+function M.normalize(value, descriptor, dependency, default_lazy, selection, validate_pattern)
+	value = M.declaration(value, validate_pattern)
 	local source, basename, declared = sources.normalize(value)
-	local selected, commands = M.preflight(value)
+	local selected, commands = M.preflight(value, validate_pattern)
 	if selection then
 		source = M.copy(selection.source)
 	end

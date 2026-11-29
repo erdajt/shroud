@@ -91,14 +91,14 @@ local function fold(record, fragment)
 end
 
 -- new collects detached declarations before resolving callbacks or graph edges.
-function M.new(descriptor, settings)
+function M.new(descriptor, settings, validate_pattern)
 	settings = settings or development.settings()
 	local forest, selected, cache = forests.new(), {}, {}
 	local selections, budget = {}, { calls = 0 }
 	local self = { order = forest.order, depend = forest.depend, remove = forest.remove }
 
 	function self.add(value, origin, dependency, parent)
-		local raw = fields.declaration(value)
+		local raw = fields.declaration(value, validate_pattern)
 		local repo = raw.repo
 		if repo == nil then
 			repo = raw[1]
@@ -163,7 +163,7 @@ function M.new(descriptor, settings)
 				record.raw.dependencies = fields.copy(record.dependencies)
 				record.raw.optional = record.optional
 				record.source = record.remote or record.raw.dir and { kind = "local", dir = record.raw.dir }
-				record.selector = fields.preflight(record.raw)
+				record.selector = fields.preflight(record.raw, validate_pattern)
 				assert(
 					not record.source
 						or record.source.kind ~= "local"
@@ -172,7 +172,7 @@ function M.new(descriptor, settings)
 				)
 				record.layers = options.capture(record.layers)
 				record.key_layers = key_recipes.capture(record.key_layers)
-				record.event_layers = event_recipes.capture(record.event_layers)
+				record.event_layers = event_recipes.capture(record.event_layers, validate_pattern)
 			end)
 			if not ok then
 				error(fields.failure(name, record.origins, failure), 0)
@@ -241,8 +241,14 @@ function M.new(descriptor, settings)
 						raw.dependencies = dependencies
 					end
 
-					local value =
-						fields.normalize(raw, descriptor, record.dependency_only, default_lazy, self.selection(name))
+					local value = fields.normalize(
+						raw,
+						descriptor,
+						record.dependency_only,
+						default_lazy,
+						self.selection(name),
+						validate_pattern
+					)
 					value.dependencies, value.order = fields.copy(dependencies), index
 					return value
 				end)
@@ -250,7 +256,7 @@ function M.new(descriptor, settings)
 					error(fields.failure(name, record.origins, spec), 0)
 				end
 				recipes[name] = options.capture(record.layers)
-				events[name] = event_recipes.capture(record.event_layers)
+				events[name] = event_recipes.capture(record.event_layers, validate_pattern)
 				keys[name] = {
 					layers = key_recipes.capture(record.key_layers),
 					implicit_lazy = record.raw.lazy == nil,
