@@ -1,10 +1,28 @@
 local fields = require("wraith.manager.spec_fields")
 local M = {}
 
+-- validator bounds shared syntax checks and caches only successful patterns.
+function M.validator()
+	local validated, count, bytes = {}, 0, 0
+	return function(pattern)
+		assert(type(pattern) == "string", "event patterns must be strings")
+		if validated[pattern] then
+			return
+		end
+
+		assert(count < 512, "validated event patterns exceed 512 unique patterns")
+		assert(bytes + #pattern <= 65536, "validated event patterns exceed 64 kib")
+		wraith.events.matches(pattern, nil)
+		validated[pattern], count, bytes = true, count + 1, bytes + #pattern
+	end
+end
+
 -- normalize keeps exact names compatible while expanding bounded pattern declarations.
-function M.normalize(value, limit)
+function M.normalize(value, limit, validate_pattern)
 	limit = limit or 64
-	local result, seen, validated = {}, {}, {}
+	validate_pattern = validate_pattern == nil and M.validator() or validate_pattern
+	assert(type(validate_pattern) == "function", "event pattern validator must be a function")
+	local result, seen = {}, {}
 	local expanded = 0
 
 	local function append(name, pattern)
@@ -22,10 +40,7 @@ function M.normalize(value, limit)
 				wraith.capabilities.event_match_metadata and wraith.capabilities.event_pattern_matching,
 				"event patterns require match metadata and pattern matching; update wraith"
 			)
-			if not validated[pattern] then
-				wraith.events.matches(pattern, nil)
-				validated[pattern] = true
-			end
+			validate_pattern(pattern)
 		end
 
 		local identity = pattern
