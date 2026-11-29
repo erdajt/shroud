@@ -17,12 +17,13 @@ end
 function M.new(graph, installations, runtime, before_init)
 	assert(
 		wraith.capabilities.plugins_state
+			and wraith.capabilities.plugins_identity
 			and wraith.capabilities.plugins_unload_many
 			and wraith.capabilities.owned_registration_release,
-		"package lifecycle requires plugin state, grouped unload and registration release; update wraith"
+		"package lifecycle requires plugin state, identity, grouped unload and registration release; update wraith"
 	)
 	assert(wraith.capabilities.owned_event_listeners, "package events require owned listener snapshots; update wraith")
-	local self, names, generation = {}, {}, 0
+	local self, names = {}, {}
 	local groups = graph.key_groups or require("wraith.manager.key_groups").new(graph)
 	local fallback = "wraith.manager.keys.fallback"
 	assert(#groups.ordered == 0 or wraith.capabilities.keymap_replay, "lazy keys require mapped replay; update wraith")
@@ -56,12 +57,7 @@ function M.new(graph, installations, runtime, before_init)
 	for _, spec in ipairs(graph.ordered) do
 		local identity = names[spec.name]
 		package.preload[identity.init] = function()
-			generation = generation + 1
-			local init, cleanup, identity_token = {}, nil, tostring(generation)
-
-			function init.identity()
-				return identity_token
-			end
+			local init, cleanup = {}, nil
 
 			function init.listeners(event)
 				return wraith.events.listeners(event, { owned = true })
@@ -345,9 +341,8 @@ function M.new(graph, installations, runtime, before_init)
 	end
 
 	function self.identity(name)
-		if self.is_managed(name) then
-			return wraith.plugins.call(names[name].init, "identity")
-		end
+		local identity = names[name]
+		return identity and wraith.plugins.identity(identity.init)
 	end
 
 	function self.listeners(cohort, event)

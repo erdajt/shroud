@@ -16,7 +16,7 @@ missing git plugins [install automatically](docs/startup.md) before initializati
 
 shroud keeps installed revisions separate from loaded code. changing an exposed source path or revision requires a fresh runtime. package operations use a versioned lock, immutable checkouts and recoverable publication.
 
-requires wraith host api 2 and git. this repository contains the package source; wraith integration tests validate the selected package commit through the host runtime.
+requires wraith host api 2, `wraith.capabilities.plugins_identity` and git. lifecycle checks read native plugin identities; update wraith if the capability is missing. this repository contains the package source; wraith integration tests validate the selected package commit through the host runtime.
 
 see [imports](docs/imports.md) for modular specs, [configuration](docs/configuration.md) for inherited options and repeated declarations, and [source declarations](docs/sources.md) for GitHub URLs, SSH, local directories and options. package-owned assertions in `tests/` run against the installed candidate bundle through wraith's contract suite. a contract may return a function for checks after the host accepts startup changes, including deferred cleanup.
 
