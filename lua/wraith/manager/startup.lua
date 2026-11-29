@@ -1,4 +1,5 @@
 local receipts = require("wraith.manager.install_continuations")
+local fields = require("wraith.manager.spec_fields")
 local M = {}
 local event = "shroud.startup.pending"
 
@@ -7,6 +8,10 @@ function M.new(graph, store, loader, release, changed)
 	local self, marker, completed = {}, nil, {}
 	local initial = store.status()
 	local initial_id = initial and initial.id
+	local known = {}
+	for _, spec in ipairs(graph.ordered) do
+		known[spec.name] = true
+	end
 
 	function self.pending()
 		for _, id in ipairs(wraith.events.listeners(event)) do
@@ -36,32 +41,56 @@ function M.new(graph, store, loader, release, changed)
 		end
 	end
 
-	function self.queue(attempt, names, context)
+	-- checkpoint validates selected packages against their original startup generation.
+	function self.checkpoint(names, context)
 		assert(self.pending(), "package startup is no longer pending")
-		local copy = require("wraith.manager.spec_fields").copy
-		names = copy(names or {})
 		local observed = {}
-		for _, name in ipairs(names) do
-			observed[name] = loader.identity(name)
+		for _, name in ipairs(fields.array(names == nil and {} or names, "checkpoint packages", 63)) do
+			assert(type(name) == "string" and known[name], "unknown checkpoint package: " .. tostring(name))
+			assert(not observed[name], "duplicate checkpoint package: " .. name)
+			observed[name] = { identity = loader.identity(name) }
 		end
-		context = context and copy(context)
+		context = context and fields.copy(context)
 		assert(not context or #wraith.json.encode(context) <= 131072, "queued package context exceeds 128 kib")
 		assert(not context or not context.argument_truncated, "queued package argument was truncated")
-		return receipts.add(marker, function(current)
+		if context then
+			context = { target = context.target, session = (context.session or {}).id }
+		end
+
+		return function(selected, current)
 			current = type(current) == "table" and current or {}
 			assert(not self.pending(), "package startup has not completed")
-			for _, name in ipairs(names) do
+			local cohort, seen = {}, {}
+			for _, name in ipairs(fields.array(selected, "selected checkpoint packages", 63)) do
 				assert(
-					not observed[name] or observed[name] == completed[name],
+					type(name) == "string" and observed[name],
+					"package was not captured at startup: " .. tostring(name)
+				)
+				assert(not seen[name], "duplicate selected checkpoint package: " .. name)
+				seen[name] = true
+				local original = observed[name]
+				assert(
+					completed[name] ~= nil and (not original.identity or original.identity == completed[name]),
 					"queued package lifecycle changed: " .. name
 				)
-				assert(loader.identity(name) == completed[name], "queued package lifecycle changed: " .. name)
+				local identity = loader.identity(name)
+				assert(identity == completed[name], "queued package lifecycle changed: " .. name)
+				cohort[#cohort + 1] = { name = name, identity = identity }
 			end
 			if context then
 				assert(context.target == current.target, "queued package target changed")
-				local previous, session = context.session or {}, current.session or {}
-				assert(previous.id == session.id, "queued package session changed")
+				assert(context.session == (current.session or {}).id, "queued package session changed")
 			end
+			return cohort
+		end,
+			marker
+	end
+
+	function self.queue(attempt, names, context)
+		names = fields.copy(names or {})
+		local check, operation = self.checkpoint(names, context)
+		return receipts.add(operation, function(current)
+			check(names, current)
 			attempt(current)
 		end)
 	end
