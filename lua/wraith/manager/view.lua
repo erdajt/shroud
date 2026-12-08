@@ -23,10 +23,23 @@ local function runes(value)
 	return count
 end
 
+-- shipped maps the directory of each package the release ships to its remote.
+local function shipped()
+	local remotes = {}
+	if wraith.capabilities.plugins_official then
+		for _, entry in ipairs(wraith.plugins.official()) do
+			remotes[entry.directory] = entry.source
+		end
+	end
+	return remotes
+end
+
 -- condition summarises one package for its row.
-local function condition(item)
+local function condition(item, remote)
 	local state = item.loaded and "loaded" or item.state or (item.installed and "installed" or "missing")
-	if type(item.source) == "table" and item.source.kind == "local" and state ~= "local" then
+	if remote then
+		state = state == "local" and "shipped" or state .. " · shipped"
+	elseif type(item.source) == "table" and item.source.kind == "local" and state ~= "local" then
 		state = state .. " · local"
 	end
 	if item.exclusion then
@@ -48,8 +61,8 @@ local function condition(item)
 end
 
 -- details lists everything known about one package, for the lines unfolded below its row.
-local function details(item)
-	local lines = { "source: " .. source(item) }
+local function details(item, remote)
+	local lines = { "source: " .. (remote and text(remote, 240) .. " · shipped with wraith" or source(item)) }
 	if item.exclusion then
 		lines[#lines + 1] = "excluded: " .. text(item.exclusion, 128) .. "; change its configuration and reload"
 		if item.retained_commit then
@@ -285,19 +298,20 @@ function M.new(manager, options)
 				lines[#lines + 1] = line
 			end
 		else
-			local widest = 0
+			local widest, remotes = 0, shipped()
 			for _, item in ipairs(status.packages) do
 				widest = math.max(widest, runes(text(item.name, 128)))
 			end
 			for _, item in ipairs(status.packages) do
 				local name = text(item.name, 128)
+				local remote = type(item.source) == "table" and remotes[item.source.dir] or nil
 				lines[#lines + 1] = (item.loaded and "● " or "○ ")
 					.. name
 					.. string.rep(" ", widest - runes(name) + 2)
-					.. condition(item)
+					.. condition(item, remote)
 				at[#lines] = item
 				if unfolded[item.name] then
-					for _, line in ipairs(details(item)) do
+					for _, line in ipairs(details(item, remote)) do
 						lines[#lines + 1] = "    " .. line
 						at[#lines] = item
 					end
