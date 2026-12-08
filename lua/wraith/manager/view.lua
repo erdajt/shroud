@@ -46,13 +46,13 @@ local function condition(item, remote)
 		state = state .. " · " .. text(item.exclusion, 128)
 	end
 	if item.retained_commit then
-		state = state .. " · retained pin " .. text(item.retained_commit, 8)
+		state = state .. " · retained pin " .. text(tostring(item.retained_commit):sub(1, 8), 8)
 	end
 	if item.pin then
 		state = state .. " · pinned"
 	end
 	if item.commit then
-		state = state .. " · " .. text(item.commit, 8)
+		state = state .. " · " .. text(tostring(item.commit):sub(1, 8), 8)
 	end
 	if item.restart_required then
 		state = state .. " · reload required"
@@ -96,17 +96,24 @@ local function journal(operation)
 	end
 
 	local lines = { "operation " .. text(operation.id, 128) .. " · " .. text(operation.state, 128) }
-	for _, field in ipairs({ "phase", "name", "message", "error", "cleanup_warning" }) do
-		if operation[field] then
-			lines[#lines + 1] = field:gsub("_", " ") .. ": " .. text(operation[field], 2048)
+	for _, field in ipairs({
+		{ "phase", "phase" },
+		{ "name", "package" },
+		{ "message", "message" },
+		{ "error", "error" },
+		{ "cleanup_warning", "cleanup" },
+	}) do
+		if operation[field[1]] then
+			lines[#lines + 1] = field[2] .. ": " .. text(operation[field[1]], 2048)
 		end
 	end
 
 	lines[#lines + 1] = ""
 	local log = tostring(operation.log or "")
 	local clipped = #log > 8192 or operation.log_truncated
+	log = wraith.ui.decode(log:sub(-8192))
 	local count = 0
-	for line in (wraith.ui.decode(log:sub(-8192)) .. "\n"):gmatch("([^\n]*)\n") do
+	for line in (log .. "\n"):gmatch("([^\n]*)\n") do
 		if count == 256 then
 			clipped = true
 			break
