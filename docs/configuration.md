@@ -41,15 +41,17 @@ choose one revision selector across the merged plugin: `branch`, `tag` or `commi
 
 ## packages wraith ships
 
-a host with `wraith.capabilities.plugins_official` reports the packages its release ships as verified local checkouts. `setup` declares each one ahead of your own declarations, as a local source that keeps its remote identity and requests automatic setup. they never install, update or enter the lock.
+a host with `wraith.capabilities.plugins_official` reports the packages its release ships as verified local checkouts. `setup` declares each one ahead of your own declarations: a local source that keeps its remote identity, is never lazy and requests automatic setup. shroud never installs, updates or locks a local source.
 
 ```lua
 require("shroud").setup({
-	{ name = "agents", enabled = false },
+	{ "erdajt/agents.wraith", enabled = false },
 })
 ```
 
-a later fragment naming a shipped package merges like any repeated declaration, so it can pass `opts`, change `priority` or leave the package out. `setup()` without declarations is valid on such a host and selects the shipped packages alone.
+a shipped package is named like any other, after its remote. a later fragment for the same remote or name merges as a repeated declaration, so it can pass `opts`, change `priority` or leave the package out. `defaults.lazy` and `defaults.cond` do not apply to shipped packages. `setup()` without declarations is valid on such a host and selects the shipped packages alone.
+
+when a shipped package cannot join your configuration, for example because another package already uses its name with a different remote, your declarations are used alone and a startup notice names the reason.
 
 ## scoped and optional declarations
 
