@@ -22,7 +22,7 @@ function M.setup(specs, options)
 		assert(name ~= runtime, "package manager is already configured")
 	end
 
-	local graph = require("wraith.manager.spec").normalize(specs, options.defaults, options.dev)
+	local graph = require("wraith.manager.spec_official").normalize(specs, options.defaults, options.dev)
 	assert(
 		#graph.ordered * 2 + #wraith.plugins.list() + 1 + (graph.key_groups.has_fallback and 1 or 0) <= 128,
 		"managed packages exceed available lifecycle capacity"

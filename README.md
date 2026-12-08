@@ -18,7 +18,7 @@ shroud keeps installed revisions separate from loaded code. changing an exposed 
 
 requires wraith host api 2, `wraith.capabilities.plugins_identity` and git. lifecycle checks read native plugin identities; update wraith if the capability is missing. this repository contains the package source; wraith integration tests validate the selected package commit through the host runtime.
 
-see [imports](docs/imports.md) for modular specs, [configuration](docs/configuration.md) for inherited options and repeated declarations, and [source declarations](docs/sources.md) for GitHub URLs, SSH, local directories and options. package-owned assertions in `tests/` run against the installed candidate bundle through wraith's contract suite. a contract may return a function for checks after the host accepts startup changes, including deferred cleanup.
+packages a wraith release ships are [declared first](docs/configuration.md#packages-wraith-ships) and can be configured or disabled by name. see [imports](docs/imports.md) for modular specs, [configuration](docs/configuration.md) for inherited options and repeated declarations, and [source declarations](docs/sources.md) for GitHub URLs, SSH, local directories and options. package-owned assertions in `tests/` run against the installed candidate bundle through wraith's contract suite. a contract may return a function for checks after the host accepts startup changes, including deferred cleanup.
 
 ## development
 
