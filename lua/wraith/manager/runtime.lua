@@ -45,7 +45,7 @@ function M.configure(graph, options)
 		wraith.plugins.call(runtime, "release_startup", name)
 	end)
 	local facade = {}
-	for _, method in ipairs({ "status", "plan", "execute", "cancel", "retry", "load", "unload" }) do
+	for _, method in ipairs({ "status", "install", "update", "restore", "cancel", "retry", "load", "unload" }) do
 		facade[method] = function(...)
 			return wraith.plugins.call(runtime, method, ...)
 		end
@@ -83,22 +83,36 @@ function M.configure(graph, options)
 	state.events =
 		require("wraith.manager.event_coordinator").new(graph.event_groups, loader, state.startup, M.on_event)
 
-	wraith.commands.create("packages", function()
-		view.open()
-	end, "manage lua packages")
-	for _, method in ipairs({ "install", "update", "restore", "load", "unload" }) do
-		wraith.commands.create("packages." .. method, function(ctx)
-			local name = ctx.argument:match("^%s*(.-)%s*$")
-			assert(name ~= "", "choose a package name")
-			wraith.plugins.call(runtime, method, name)
-		end, method .. " a package", { arguments = true })
-	end
-	wraith.commands.create("packages.cancel", function()
-		M.cancel()
-	end, "cancel package operation")
-	wraith.commands.create("packages.retry", function()
-		M.retry()
-	end, "retry pending package startup or actions")
+	wraith.commands.create(
+		"shroud",
+		function(ctx)
+			local action, name = ctx.argument:match("^%s*(%S*)%s*(.-)%s*$")
+			if action == "" then
+				view.open()
+			elseif action == "sync" then
+				assert(name == "", "sync takes every package; name one with update")
+				view.open()
+				wraith.plugins.call(runtime, "update")
+			elseif action == "install" or action == "update" or action == "restore" then
+				wraith.plugins.call(runtime, action, name ~= "" and name or nil)
+			elseif action == "load" or action == "unload" then
+				assert(name ~= "", "choose a package name")
+				wraith.plugins.call(runtime, action, name)
+			elseif action == "retry" or action == "cancel" then
+				M[action]()
+			else
+				error(
+					"unknown action " .. action .. ": use sync, install, update, restore, load, unload, retry or cancel",
+					0
+				)
+			end
+		end,
+		"manage lua packages: sync, install, update, restore, load, unload, retry, cancel",
+		{
+			arguments = true,
+			aliases = wraith.capabilities.command_aliases and { "Shroud" } or nil,
+		}
+	)
 
 	if state.startup then
 		wraith.schedule(function()
@@ -327,7 +341,7 @@ function M.unload(name)
 	assert(state, "package manager is not configured")
 	assert(
 		not state.startup or not state.startup.pending(),
-		"package startup is pending; use /packages.cancel before unloading"
+		"package startup is pending; use :shroud cancel before unloading"
 	)
 	require_active(name)
 	state.loader.unload(name)
@@ -348,7 +362,7 @@ function M.plan(action, names)
 	assert(state, "package manager is not configured")
 	assert(
 		not state.startup or not state.startup.pending(),
-		"package startup is pending; use /packages.retry or /packages.cancel"
+		"package startup is pending; use :shroud retry or :shroud cancel"
 	)
 	if names ~= nil then
 		names = fields.array(names, "package names", math.huge)
@@ -366,7 +380,7 @@ function M.execute(id)
 	assert(state, "package manager is not configured")
 	assert(
 		not state.startup or not state.startup.pending(),
-		"package startup is pending; use /packages.retry or /packages.cancel"
+		"package startup is pending; use :shroud retry or :shroud cancel"
 	)
 	local current = state
 	return current.store.execute(id, function()

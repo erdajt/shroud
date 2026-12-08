@@ -132,9 +132,7 @@ function M.new(graph, store, loader, release, changed)
 				store.execute(plan, changed, function(result)
 					changed()
 					if result.error then
-						wraith.notify(
-							"package startup: " .. result.error .. "; use /packages.retry or /packages.cancel"
-						)
+						wraith.notify("package startup: " .. result.error .. "; use :shroud retry or :shroud cancel")
 					end
 					self.wake()
 				end)

@@ -1,5 +1,6 @@
 local M = {}
 
+-- text makes untrusted text safe for one bounded line.
 local function text(value, limit)
 	value = tostring(value or "")
 	local clipped = #value > limit
@@ -7,6 +8,7 @@ local function text(value, limit)
 	return clipped and value .. "..." or value
 end
 
+-- source names where a package comes from.
 local function source(item)
 	local value = item.source
 	if type(value) ~= "table" then
@@ -15,6 +17,92 @@ local function source(item)
 	return text(value.url or value.dir, 240)
 end
 
+-- runes counts the characters of valid UTF-8 text.
+local function runes(value)
+	local _, count = value:gsub("[^\128-\191]", "")
+	return count
+end
+
+-- condition summarises one package for its row.
+local function condition(item)
+	local state = item.loaded and "loaded" or item.state or (item.installed and "installed" or "missing")
+	if type(item.source) == "table" and item.source.kind == "local" and state ~= "local" then
+		state = state .. " · local"
+	end
+	if item.exclusion then
+		state = state .. " · " .. text(item.exclusion, 128)
+	end
+	if item.pin then
+		state = state .. " · pinned"
+	end
+	if item.commit then
+		state = state .. " · " .. text(item.commit, 8)
+	end
+	if item.restart_required then
+		state = state .. " · reload required"
+	end
+	if item.error then
+		state = state .. " · failed"
+	end
+	return state
+end
+
+-- details lists everything known about one package, for the lines unfolded below its row.
+local function details(item)
+	local lines = { "source: " .. source(item) }
+	if item.exclusion then
+		lines[#lines + 1] = "excluded: " .. text(item.exclusion, 128) .. "; change its configuration and reload"
+		if item.retained_commit then
+			lines[#lines + 1] = "retained pin: " .. text(item.retained_commit, 64)
+		end
+	else
+		if item.path then
+			lines[#lines + 1] = "path: " .. text(item.path, 1024)
+		end
+		if item.commit then
+			lines[#lines + 1] = "installed commit: " .. text(item.commit, 64)
+		end
+		if item.loaded_commit then
+			lines[#lines + 1] = "loaded commit: " .. text(item.loaded_commit, 64)
+		end
+	end
+	if item.error then
+		lines[#lines + 1] = "error: " .. text(item.error, 4096)
+	end
+	return lines
+end
+
+-- journal lists the last operation and the end of its log.
+local function journal(operation)
+	if not operation then
+		return { "no package operation yet" }
+	end
+
+	local lines = { "operation " .. text(operation.id, 128) .. " · " .. text(operation.state, 128) }
+	for _, field in ipairs({ "phase", "name", "message", "error", "cleanup_warning" }) do
+		if operation[field] then
+			lines[#lines + 1] = field:gsub("_", " ") .. ": " .. text(operation[field], 2048)
+		end
+	end
+
+	lines[#lines + 1] = ""
+	local log = tostring(operation.log or "")
+	local clipped = #log > 8192 or operation.log_truncated
+	local count = 0
+	for line in (wraith.ui.decode(log:sub(-8192)) .. "\n"):gmatch("([^\n]*)\n") do
+		if count == 256 then
+			clipped = true
+			break
+		end
+		lines[#lines + 1], count = line, count + 1
+	end
+	if clipped then
+		lines[#lines + 1] = "[log excerpt truncated]"
+	end
+	return lines
+end
+
+-- new builds the one window packages are managed in: every action runs from it without a further dialog.
 function M.new(manager, options)
 	options = options == nil and {} or options
 	assert(type(options) == "table", "manager ui options must be a table")
@@ -22,25 +110,25 @@ function M.new(manager, options)
 		assert(key == "position" or key == "keys", "unknown manager ui option: " .. tostring(key))
 	end
 
-	local position = options.position == nil and "right" or options.position
+	local position = options.position == nil and "center" or options.position
 	assert(
-		position == "right" or position == "left" or position == "above" or position == "below",
+		position == "center" or position == "right" or position == "left" or position == "above" or position == "below",
 		"invalid manager window position"
 	)
 
 	local keys = {
-		refresh = "r",
-		retry = "t",
+		sync = "S",
 		install = "i",
 		update = "u",
 		restore = "s",
-		cancel = "x",
-		close = "q",
-		inspect = "<Enter>",
-		confirm = "<Enter>",
 		load = "l",
 		unload = "d",
+		inspect = "<Enter>",
 		log = "o",
+		retry = "t",
+		cancel = "x",
+		refresh = "r",
+		close = "q",
 	}
 	assert(options.keys == nil or type(options.keys) == "table", "manager ui keys must be a table")
 	for action, key in pairs(options.keys or {}) do
@@ -52,243 +140,89 @@ function M.new(manager, options)
 		keys[action] = key
 	end
 
-	local used, identities = {}, {}
-	for action, key in pairs(keys) do
+	local used = {}
+	for _, key in pairs(keys) do
 		if key then
 			wraith.keymap.validate("buffer.normal", key)
 			local identity = table.concat(wraith.keymap.parse(key), "\0")
-			identities[action] = identity
-			if action ~= "confirm" then
-				assert(not used[identity], "duplicate manager binding: " .. key)
-				used[identity] = action
-			end
-		end
-	end
-	assert(
-		keys.confirm and identities.confirm ~= identities.close,
-		"plan confirmation requires a distinct binding from close"
-	)
-
-	local buffer, window, detail_buffer, detail_window
-	local rows, api = {}, {}
-
-	local function close_detail()
-		if detail_window and pcall(wraith.windows.get, detail_window) then
-			wraith.windows.close(detail_window)
-		end
-		if window and pcall(wraith.windows.get, window) then
-			wraith.windows.focus(window)
+			assert(not used[identity], "duplicate manager binding: " .. key)
+			used[identity] = true
 		end
 	end
 
-	local function details(title, lines, accept)
-		if detail_buffer and pcall(wraith.buffers.get, detail_buffer) then
-			wraith.buffers.set_lines(detail_buffer, 0, -1, lines)
-			wraith.buffers.del_keymap(detail_buffer, "buffer.normal", keys.confirm)
-		else
-			detail_buffer = wraith.buffers.create({ name = "package details", lines = lines })
-		end
+	local buffer, window
+	local at, unfolded, logging, api = {}, {}, false, {}
 
-		if keys.close then
-			wraith.buffers.set_keymap(detail_buffer, "buffer.normal", keys.close, close_detail, "close package details")
-		end
-
-		if accept then
-			wraith.buffers.set_keymap(detail_buffer, "buffer.normal", keys.confirm, accept, "confirm package plan")
-			local _, confirm_end = keys.confirm:gsub("[^\128-\191]", "")
-			local spans = {
-				{
-					start = { line = 1, column = 0 },
-					["end"] = { line = 1, column = confirm_end },
-					style = { foreground = "accent" },
-				},
-			}
-			if keys.close then
-				local _, close_start = (keys.confirm .. " confirm · "):gsub("[^\128-\191]", "")
-				local _, close_length = keys.close:gsub("[^\128-\191]", "")
-				spans[#spans + 1] = {
-					start = { line = 1, column = close_start },
-					["end"] = { line = 1, column = close_start + close_length },
-					style = { foreground = "hint_quit" },
-				}
-			end
-			wraith.buffers.set_spans(detail_buffer, spans)
-		else
-			wraith.buffers.set_spans(detail_buffer, {})
-		end
-
-		if detail_window and pcall(wraith.windows.get, detail_window) then
-			wraith.windows.configure(detail_window, { title = title })
-			wraith.windows.focus(detail_window)
-		else
-			detail_window = wraith.windows.open(detail_buffer, { position = "below", focus = true, title = title })
-		end
-	end
-
+	-- selected returns the package whose row or details hold the cursor.
 	local function selected(ctx)
 		if not buffer or not ctx.input then
 			return
 		end
 
-		local position, row = ctx.input.cursor, 1
+		local offset, row = ctx.input.cursor, 1
 		for _, line in ipairs(wraith.buffers.get(buffer).lines) do
-			local _, count = line:gsub("[^\128-\191]", "")
-			if position <= count then
+			local count = runes(line)
+			if offset <= count then
 				break
 			end
-			position, row = position - count - 1, row + 1
+			offset, row = offset - count - 1, row + 1
 		end
 
-		return rows[row - 3]
+		return at[row]
 	end
 
-	local function plan(action, item)
-		local result = manager.plan(action, { item.name })
-		local summary = result.summary
-		local lines = { action .. " plan", keys.confirm .. " confirm · " .. (keys.close or "unbound") .. " close", "" }
-		for _, entry in ipairs(summary.packages) do
-			lines[#lines + 1] = text(entry.name, 128) .. " · " .. text(entry.state, 64)
-			lines[#lines + 1] = "  source: " .. source(entry)
-			lines[#lines + 1] = "  revision: "
-				.. text(entry.commit or (entry.selector and (entry.selector.value or entry.selector.kind)), 255)
-			if entry.previous then
-				lines[#lines + 1] = "  previous: " .. text(entry.previous, 64)
-			end
-			if entry.pin then
-				lines[#lines + 1] = "  pinned"
-			end
+	-- run starts a package action at once and reports a refusal as a notice.
+	local function run(action, argument)
+		local started, reason = pcall(manager[action], argument)
+		if not started then
+			wraith.notify("shroud: " .. text(reason, 512))
 		end
-
-		for _, name in ipairs(summary.pruned or {}) do
-			lines[#lines + 1] = "remove lock entry: " .. text(name, 128) .. " (files retained)"
-		end
-
-		lines[#lines + 1] =
-			"first installations can load without reload; updates require reload; local directories are never modified"
-		details("package plan", lines, function()
-			wraith.ui.select(
-				{ { id = "apply", label = "apply reviewed plan" }, { id = "cancel", label = "cancel" } },
-				{ title = action .. " packages" },
-				function(ctx)
-					if ctx.data.cancelled or ctx.data.item_id ~= "apply" then
-						return
-					end
-					manager.execute(result.id)
-					close_detail()
-					api.refresh()
-				end
-			)
-		end)
+		api.refresh()
 	end
 
+	-- bind maps every configured key onto the buffer.
 	local function bind()
 		local actions = {
-			refresh = function()
-				api.refresh()
+			sync = function()
+				run("update")
 			end,
 			retry = function()
-				manager.retry()
+				run("retry")
+			end,
+			cancel = function()
+				run("cancel")
+			end,
+			refresh = function()
+				api.refresh()
 			end,
 			close = function()
 				api.close()
 			end,
-			cancel = function()
-				manager.cancel()
-				api.refresh()
-			end,
 			log = function()
-				local operation = manager.status().operation
-				if not operation then
-					wraith.notify("no package operation yet")
-					return
-				end
-
-				local lines = { "operation: " .. text(operation.id, 128), "state: " .. text(operation.state, 128) }
-				if operation.phase then
-					lines[#lines + 1] = "phase: " .. text(operation.phase, 128)
-				end
-				if operation.name then
-					lines[#lines + 1] = "package: " .. text(operation.name, 128)
-				end
-				if operation.message then
-					lines[#lines + 1] = text(operation.message, 1024)
-				end
-				if operation.error then
-					lines[#lines + 1] = "error: " .. text(operation.error, 2048)
-				end
-				if operation.cleanup_warning then
-					lines[#lines + 1] = "cleanup: " .. text(operation.cleanup_warning, 2048)
-				end
-
-				lines[#lines + 1] = ""
-				local log = tostring(operation.log or "")
-				local clipped = #log > 8192 or operation.log_truncated
-				log = wraith.ui.decode(log:sub(-8192))
-				local count = 0
-				for line in (log .. "\n"):gmatch("([^\n]*)\n") do
-					if count == 256 then
-						clipped = true
-						break
-					end
-					lines[#lines + 1], count = line, count + 1
-				end
-				if clipped then
-					lines[#lines + 1] = "[log excerpt truncated]"
-				end
-
-				details("package operation", lines)
+				logging = not logging
+				api.refresh()
 			end,
 		}
 
 		for _, action in ipairs({ "install", "update", "restore", "load", "unload", "inspect" }) do
-			local operation = action
 			actions[action] = function(ctx)
 				local item = selected(ctx)
 				if not item then
-					wraith.notify("select a package row")
-					return
-				end
-
-				if operation == "inspect" then
-					local lines = {
-						text(item.name, 128),
-						"source: " .. source(item),
-						"path: " .. text(item.path, 1024),
-						"state: " .. text(item.state, 128),
-						"installed commit: " .. text(item.commit, 64),
-						"loaded commit: " .. text(item.loaded_commit, 64),
-						"loaded: " .. tostring(item.loaded == true),
-						"pinned: " .. tostring(item.pin == true),
-					}
-					if item.exclusion then
-						lines = {
-							text(item.name, 128),
-							"excluded: " .. text(item.exclusion, 128),
-							"change its configuration and reload to activate",
-						}
-						if item.retained_commit then
-							lines[#lines + 1] = "retained pin: " .. text(item.retained_commit, 64)
-						end
-					end
-					if item.error then
-						lines[#lines + 1] = "error: " .. text(item.error, 4096)
-					end
-					if item.restart_required then
-						lines[#lines + 1] = "reload required"
-					end
-					details("package details", lines)
-				elseif operation == "load" or operation == "unload" then
-					manager[operation](item.name)
+					wraith.notify("put the cursor on a package")
+				elseif action == "inspect" then
+					unfolded[item.name] = not unfolded[item.name] or nil
 					api.refresh()
+				elseif action == "load" or action == "unload" then
+					run(action, item.name)
 				else
-					plan(operation, item)
+					run(action, { item.name })
 				end
 			end
 		end
 
 		for action, key in pairs(keys) do
-			if key and action ~= "confirm" then
-				wraith.buffers.set_keymap(buffer, "buffer.normal", key, actions[action], action .. " package")
+			if key then
+				wraith.buffers.set_keymap(buffer, "buffer.normal", key, actions[action], action .. " packages")
 			end
 		end
 	end
@@ -303,92 +237,75 @@ function M.new(manager, options)
 		end
 
 		local status = manager.status()
-		rows = status.packages
 		local operation = status.operation
-		local lines = { "packages" .. (operation and " · " .. text(operation.state, 128) or ""), "", "" }
+		local waiting = status.starting or status.pending_actions and status.pending_actions > 0
+		local count = #status.packages == 1 and "1 package" or #status.packages .. " packages"
+		local lines = { count .. (operation and " · " .. text(operation.state, 128) or "") }
 		if status.starting then
 			lines[1] = lines[1] .. " · startup pending"
 		end
 		if status.pending_actions and status.pending_actions > 0 then
 			lines[1] = lines[1] .. " · " .. status.pending_actions .. " queued"
 		end
-		if status.starting or status.pending_actions and status.pending_actions > 0 then
-			lines[3] = "/packages.retry to resume · /packages.cancel to discard queued actions"
-		end
-		local spans, column = {}, 0
-		for _, item in ipairs({
-			{ "close", "hint_quit" },
-			{ "refresh", "hint_refresh" },
-			{ "retry", "hint_refresh" },
-			{ "cancel", "hint_cancel" },
-			{ "install", "accent" },
-			{ "update", "accent" },
-			{ "restore", "accent" },
-			{ "load", "accent" },
-			{ "unload", "accent" },
-			{ "inspect", "accent" },
-			{ "log", "hint_refresh" },
+
+		local spans = {}
+		for _, group in ipairs({
+			{ "sync", "install", "update", "restore", "load", "unload" },
+			{ "inspect", "log", "retry", "cancel", "refresh", "close" },
 		}) do
-			local key = keys[item[1]]
-			if key then
-				local label = text(key, 128) .. " " .. item[1] .. "  "
-				local _, length = label:gsub("[^\128-\191]", "")
-				spans[#spans + 1] = {
-					start = { line = 1, column = column },
-					["end"] = { line = 1, column = column + length - 2 },
-					style = { foreground = item[2] },
-				}
-				lines[2], column = lines[2] .. label, column + length
+			local line, column = "", 0
+			for _, action in ipairs(group) do
+				local key = keys[action]
+				if key then
+					local label = text(key, 128) .. " " .. (action == "inspect" and "details" or action) .. "  "
+					spans[#spans + 1] = {
+						start = { line = #lines, column = column },
+						["end"] = { line = #lines, column = column + runes(text(key, 128)) },
+						style = { foreground = action == "close" and "hint_quit" or "accent" },
+					}
+					line, column = line .. label, column + runes(label)
+				end
 			end
+			lines[#lines + 1] = line:gsub("%s+$", "")
 		end
 
-		for _, item in ipairs(rows) do
-			local state = item.loaded and "loaded" or item.state or (item.installed and "installed" or "missing")
-			if type(item.source) == "table" and item.source.kind == "local" then
-				state = state .. " · local"
-			end
-			if item.exclusion then
-				state = state .. " · " .. text(item.exclusion, 128)
-			end
-			if item.retained_commit then
-				state = state .. " · retained pin " .. text(item.retained_commit, 8)
-			end
-			if item.pin then
-				state = state .. " · pinned"
-			end
-			if item.commit then
-				state = state .. " · installed " .. text(item.commit, 8)
-			end
-			if item.loaded_commit then
-				state = state .. " · loaded " .. text(item.loaded_commit, 8)
-			end
-			if item.restart_required then
-				state = state .. " · reload required"
-			end
-			if item.error then
-				state = state .. " · " .. text(item.error, 240)
-			end
-			local origin = source(item)
-			lines[#lines + 1] = text(item.name, 128) .. " · " .. state .. (origin ~= "" and " · " .. origin or "")
+		if waiting then
+			lines[#lines + 1] = ":shroud retry resumes · :shroud cancel discards what is queued"
+		elseif operation and (operation.error or operation.message) then
+			local subject = operation.name and text(operation.name, 128) .. ": " or ""
+			lines[#lines + 1] = subject .. text(operation.error or operation.message, 512)
+		else
+			lines[#lines + 1] = ""
 		end
+		lines[#lines + 1] = ""
 
-		if #rows == 0 then
-			lines[#lines + 1] = "no packages configured"
-		end
-		if operation and operation.name then
-			lines[#lines + 1] = "active package: " .. text(operation.name, 128)
-		end
-		if operation and operation.phase and operation.phase ~= operation.state then
-			lines[#lines + 1] = "last phase: " .. text(operation.phase, 128)
-		end
-		if operation and operation.message then
-			lines[#lines + 1] = text(operation.message, 1024)
-		end
-		if operation and operation.error then
-			lines[#lines + 1] = "operation: " .. text(operation.error, 2048)
-		end
-		if operation and operation.cleanup_warning then
-			lines[#lines + 1] = "cleanup: " .. text(operation.cleanup_warning, 2048)
+		at = {}
+		if logging then
+			for _, line in ipairs(journal(operation)) do
+				lines[#lines + 1] = line
+			end
+		else
+			local widest = 0
+			for _, item in ipairs(status.packages) do
+				widest = math.max(widest, runes(text(item.name, 128)))
+			end
+			for _, item in ipairs(status.packages) do
+				local name = text(item.name, 128)
+				lines[#lines + 1] = (item.loaded and "● " or "○ ")
+					.. name
+					.. string.rep(" ", widest - runes(name) + 2)
+					.. condition(item)
+				at[#lines] = item
+				if unfolded[item.name] then
+					for _, line in ipairs(details(item)) do
+						lines[#lines + 1] = "    " .. line
+						at[#lines] = item
+					end
+				end
+			end
+			if #status.packages == 0 then
+				lines[#lines + 1] = "no packages configured"
+			end
 		end
 
 		wraith.buffers.set_lines(buffer, 0, -1, lines)
@@ -400,20 +317,27 @@ function M.new(manager, options)
 			buffer, window = nil, nil
 		end
 		if not buffer then
-			buffer = wraith.buffers.create({ name = "packages", lines = { "packages" } })
+			buffer = wraith.buffers.create({ name = "shroud", lines = { "shroud" } })
 			bind()
 		end
 
+		logging = false
 		api.refresh()
 		if window and pcall(wraith.windows.get, window) then
 			wraith.windows.focus(window)
-		else
-			window = wraith.windows.open(buffer, { position = position, focus = true, title = "packages" })
+			return
 		end
+
+		local place = { position = position, focus = true, title = "shroud" }
+		if position == "center" and wraith.capabilities.window_center then
+			place.kind, place.width, place.height = "float", 100, 28
+		elseif position == "center" then
+			place.position = "right"
+		end
+		window = wraith.windows.open(buffer, place)
 	end
 
 	function api.close()
-		close_detail()
 		if window and pcall(wraith.windows.get, window) then
 			wraith.windows.close(window)
 		end

@@ -12,7 +12,25 @@ require("shroud").setup({
 })
 ```
 
-missing git plugins [install automatically](docs/startup.md) before initialization. early commands, keys and events wait for startup; `/packages.retry` resumes failed work and `/packages.cancel` discards pending actions. set `install.missing = false` for explicit installation.
+missing git plugins [install automatically](docs/startup.md) before initialization. early commands, keys and events wait for startup; `:shroud retry` resumes failed work and `:shroud cancel` discards pending actions. set `install.missing = false` for explicit installation.
+
+## managing packages
+
+`:shroud` opens one window in the middle of the screen with every declared package and its state. `:Shroud` is the same command. move, scroll and search it like any buffer; each key acts at once, with no plan to review and no second dialog.
+
+| key | action |
+| --- | --- |
+| `S` | sync: install what is missing and update the rest |
+| `i` `u` `s` | install, update or restore the package under the cursor |
+| `l` `d` | load or unload it |
+| `<Enter>` | unfold its source, path, revisions and last error below its row |
+| `o` | show the last operation and its log in the same window |
+| `t` `x` | retry pending work, or cancel the running operation and what is queued |
+| `r` `q` | refresh, close |
+
+the same actions are arguments of the command: `:shroud sync`, `:shroud install [NAME]`, `:shroud update [NAME]`, `:shroud restore [NAME]`, `:shroud load NAME`, `:shroud unload NAME`, `:shroud retry` and `:shroud cancel`. without a name, install, update and restore take every package.
+
+`ui.position` places the window: `center`, the default, or a split to the `right`, `left`, `above` or `below`. `ui.keys` rebinds an action by the names `sync`, `install`, `update`, `restore`, `load`, `unload`, `inspect`, `log`, `retry`, `cancel`, `refresh` and `close`; `false` leaves one unbound. a wraith without `wraith.capabilities.window_center` opens the window as a split on the right.
 
 shroud keeps installed revisions separate from loaded code. changing an exposed source path or revision requires a fresh runtime. package operations use a versioned lock, immutable checkouts and recoverable publication.
 

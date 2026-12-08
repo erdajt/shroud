@@ -98,7 +98,7 @@ patterned occurrences retain a receipt and matcher resource. selected identities
 | selected identity, target or session changed | retain for explicit retry or cancellation |
 | activation fails or publication is rejected | retain original occurrence and completed matches |
 
-`/packages.retry` retries retained work without starting another matcher. `/packages.cancel` discards pending occurrences and releases their resources. `.status().pending_actions` counts these receipts alongside startup actions. `unload_all`, manager runtime retirement and reload remove its pending work. per-package unload leaves any captured occurrence pending; a stale selected identity prevents activation.
+`:shroud retry` retries retained work without starting another matcher. `:shroud cancel` discards pending occurrences and releases their resources. `.status().pending_actions` counts these receipts alongside startup actions. `unload_all`, manager runtime retirement and reload remove its pending work. per-package unload leaves any captured occurrence pending; a stale selected identity prevents activation.
 
 events arriving during installation wait for both successful matching and [startup](startup.md). failed or cancelled matching can be cleaned up before startup completes. ordinary exact-only occurrences use the scheduled path without a matcher or persistent retry receipt; they keep the existing stale-member skip behavior. exact occurrences queued during startup use startup receipts.
 

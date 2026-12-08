@@ -12,7 +12,7 @@ require("shroud").setup({
 })
 ```
 
-`install.missing` defaults to `true`. set it to `false` to manage installations explicitly through `/packages`, `/packages.install NAME` or the lua API. the setting is validated and copied before imports run. local directories are never downloaded. missing or blocked local directories pause initialization without downloading anything. repair their paths and retry, or cancel startup.
+`install.missing` defaults to `true`. set it to `false` to manage installations explicitly through `:shroud`, `:shroud install NAME` or the lua API. the setting is validated and copied before imports run. local directories are never downloaded. missing or blocked local directories pause initialization without downloading anything. repair their paths and retry, or cancel startup.
 
 ## initialization
 
@@ -32,9 +32,9 @@ action receipts belong to the manager runtime. a successful, accepted action con
 
 | command | behavior |
 | --- | --- |
-| `/packages` | inspect package installation and operation status |
-| `/packages.retry` or `t` in the package view | reconcile current disk state and retry pending startup or retained actions |
-| `/packages.cancel` | cancel the active package operation and discard startup and patterned event actions |
+| `:shroud` | inspect package installation and operation status |
+| `:shroud retry` or `t` in the package window | reconcile current disk state and retry pending startup or retained actions |
+| `:shroud cancel` | cancel the active package operation and discard startup and patterned event actions |
 | `/reload` | create a fresh runtime and select current installed sources |
 
 there is no automatic refetch loop after failure. retry reads current disk state before planning a new installation. if publication already reached disk, startup can continue without downloading it again. lock conflicts and uncertain publication results are inspected against the current source, selector and pin before a new plan is accepted.
