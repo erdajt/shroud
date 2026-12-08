@@ -45,6 +45,9 @@ local function condition(item, remote)
 	if item.exclusion then
 		state = state .. " · " .. text(item.exclusion, 128)
 	end
+	if item.retained_commit then
+		state = state .. " · retained pin " .. text(item.retained_commit, 8)
+	end
 	if item.pin then
 		state = state .. " · pinned"
 	end
@@ -62,13 +65,14 @@ end
 
 -- details lists everything known about one package, for the lines unfolded below its row.
 local function details(item, remote)
-	local lines = { "source: " .. (remote and text(remote, 240) .. " · shipped with wraith" or source(item)) }
+	local lines = {}
 	if item.exclusion then
 		lines[#lines + 1] = "excluded: " .. text(item.exclusion, 128) .. "; change its configuration and reload"
 		if item.retained_commit then
 			lines[#lines + 1] = "retained pin: " .. text(item.retained_commit, 64)
 		end
 	else
+		lines[#lines + 1] = "source: " .. (remote and text(remote, 240) .. " · shipped with wraith" or source(item))
 		if item.path then
 			lines[#lines + 1] = "path: " .. text(item.path, 1024)
 		end
@@ -209,7 +213,12 @@ function M.new(manager, options)
 				api.refresh()
 			end,
 			close = function()
-				api.close()
+				if logging then
+					logging = false
+					api.refresh()
+				else
+					api.close()
+				end
 			end,
 			log = function()
 				logging = not logging
@@ -284,11 +293,16 @@ function M.new(manager, options)
 
 		if waiting then
 			lines[#lines + 1] = ":shroud retry resumes · :shroud cancel discards what is queued"
-		elseif operation and (operation.error or operation.message) then
+		end
+		if operation and operation.message then
 			local subject = operation.name and text(operation.name, 128) .. ": " or ""
-			lines[#lines + 1] = subject .. text(operation.error or operation.message, 512)
-		else
-			lines[#lines + 1] = ""
+			lines[#lines + 1] = subject .. text(operation.message, 512)
+		end
+		if operation and operation.error then
+			lines[#lines + 1] = "error: " .. text(operation.error, 512)
+		end
+		if operation and operation.cleanup_warning then
+			lines[#lines + 1] = "cleanup: " .. text(operation.cleanup_warning, 512)
 		end
 		lines[#lines + 1] = ""
 
@@ -315,6 +329,9 @@ function M.new(manager, options)
 						lines[#lines + 1] = "    " .. line
 						at[#lines] = item
 					end
+				elseif item.error then
+					lines[#lines + 1] = "    error: " .. text(item.error, 240)
+					at[#lines] = item
 				end
 			end
 			if #status.packages == 0 then
