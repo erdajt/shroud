@@ -39,6 +39,18 @@ fragments follow declaration order, including imports and nested dependencies. t
 
 choose one revision selector across the merged plugin: `branch`, `tag` or `commit`. selectors are validated before merging; they do not silently override a selector of another kind. this stricter rule differs from lazy.nvim's selector precedence. [local overrides](sources.md) preserve remote selector intent while using the local directory without git operations.
 
+## packages wraith ships
+
+a host with `wraith.capabilities.plugins_official` reports the packages its release ships as verified local checkouts. `setup` declares each one ahead of your own declarations, as a local source that keeps its remote identity and requests automatic setup. they never install, update or enter the lock.
+
+```lua
+require("shroud").setup({
+	{ name = "agents", enabled = false },
+})
+```
+
+a later fragment naming a shipped package merges like any repeated declaration, so it can pass `opts`, change `priority` or leave the package out. `setup()` without declarations is valid on such a host and selects the shipped packages alone.
+
 ## scoped and optional declarations
 
 ```lua
