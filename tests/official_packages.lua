@@ -28,6 +28,11 @@ assert(#taken == 1 and taken[1].source.kind == "git")
 local failed, reason = pcall(official.normalize, { { name = "missing" } })
 assert(not failed and not tostring(reason):find("shipped", 1, true))
 
+local leaning =
+	{ { name = "shipped.wraith", opts = { a = 1 } }, { dir = "/own/package", name = "own", main = "wraith.entry" } }
+failed, reason = pcall(official.normalize, leaning)
+assert(not failed and tostring(reason):find("duplicate package main module", 1, true))
+
 local specs = {}
 wraith.capabilities.plugins_official = nil
 assert(official.declare(specs) == specs)

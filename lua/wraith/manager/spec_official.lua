@@ -26,6 +26,7 @@ function M.declare(specs)
 end
 
 -- normalize keeps the caller's configuration working when a shipped package cannot join it.
+-- declarations that need a shipped package to stand fail with the reason it could not join.
 function M.normalize(specs, defaults, dev)
 	local normalize = require("wraith.manager.spec").normalize
 	local declared, count = M.declare(specs)
@@ -38,7 +39,8 @@ function M.normalize(specs, defaults, dev)
 		return graph
 	end
 
-	local own = normalize(specs == nil and {} or specs, defaults, dev)
+	local alone, own = pcall(normalize, specs == nil and {} or specs, defaults, dev)
+	assert(alone, graph)
 	print("packages shipped with wraith were left out: " .. tostring(graph))
 
 	return own

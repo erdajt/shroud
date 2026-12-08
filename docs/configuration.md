@@ -51,7 +51,7 @@ require("shroud").setup({
 
 a shipped package is named like any other, after its remote. a later fragment for the same remote or name merges as a repeated declaration, so it can pass `opts`, change `priority` or leave the package out. `defaults.lazy` and `defaults.cond` do not apply to shipped packages. `setup()` without declarations is valid on such a host and selects the shipped packages alone.
 
-when a shipped package cannot join your configuration, for example because another package already uses its name with a different remote, your declarations are used alone and a startup notice names the reason.
+when a shipped package cannot join your configuration, for example because another package already uses its name with a different remote, your declarations are used alone and a startup notice names the reason. declarations that only make sense with the shipped package, such as a fragment that configures it, fail with that same reason.
 
 ## scoped and optional declarations
 
