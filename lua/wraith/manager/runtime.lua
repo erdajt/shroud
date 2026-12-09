@@ -109,7 +109,7 @@ function M.configure(graph, options)
 		end,
 		"manage lua packages: sync, install, update, restore, load, unload, retry, cancel",
 		{
-			arguments = true,
+			arguments = wraith.capabilities.command_optional_arguments and "optional" or true,
 			aliases = wraith.capabilities.command_aliases and { "Shroud" } or nil,
 		}
 	)
