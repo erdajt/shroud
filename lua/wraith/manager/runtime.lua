@@ -111,6 +111,16 @@ function M.configure(graph, options)
 		{
 			arguments = wraith.capabilities.command_optional_arguments and "optional" or true,
 			aliases = wraith.capabilities.command_aliases and { "Shroud" } or nil,
+			complete = wraith.capabilities.command_completions and {
+				{ "sync", "install what is missing and update the rest" },
+				{ "install", "install every missing package, or the one named" },
+				{ "update", "update every package, or the one named" },
+				{ "restore", "put every package back to what the lockfile names, or the one named" },
+				{ "load", "load the package named" },
+				{ "unload", "unload the package named" },
+				{ "retry", "try the failed work again" },
+				{ "cancel", "stop the work in progress" },
+			} or nil,
 		}
 	)
 
