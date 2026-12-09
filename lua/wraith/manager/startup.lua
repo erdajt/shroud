@@ -110,14 +110,64 @@ function M.new(graph, store, loader, release, changed)
 		assert(self.available(), "package installation is pending; retry after startup completes")
 	end
 
+	-- failed holds the packages whose load raised, so one of them does not hold back the rest.
+	local failed = {}
+
+	-- ready reports whether a package and everything it depends on is on disk.
+	local function ready(name, seen)
+		seen = seen or {}
+		if seen[name] then
+			return true
+		end
+		seen[name] = true
+		if not loader.available(name) then
+			return false
+		end
+		for _, dependency in ipairs(graph.by_name[name].dependencies) do
+			if not ready(dependency, seen) then
+				return false
+			end
+		end
+		return true
+	end
+
+	-- load_next loads one package that starts with wraith and reports whether there was one. early takes
+	-- only what is on disk already, which is every package wraith ships.
+	local function load_next(early)
+		for _, name in ipairs(graph.start) do
+			if not loader.is_loaded(name) and not failed[name] and (not early or ready(name)) then
+				local observers = require("wraith.manager.loader_ready")
+				local before = observers.capture()
+				local loaded, problem = pcall(loader.load, name)
+				observers.replay(before)
+				if not loaded then
+					failed[name] = true
+					wraith.notify("package " .. name .. " did not load: " .. tostring(problem))
+				end
+				changed()
+				self.wake()
+				return true
+			end
+		end
+		return false
+	end
+
 	-- step performs one lifecycle transition under the normal callback deadline.
 	function self.step(retry)
 		if not self.pending() then
 			return
 		end
 
+		if retry then
+			failed = {}
+		end
 		local operation = store.status()
 		loader.refresh(store.inspect())
+		-- what is on disk starts before anything is fetched: a package that has to be installed, or cannot
+		-- be, does not hold back the ones that are there.
+		if load_next(true) then
+			return
+		end
 		local missing = store.missing()
 		if #missing > 0 then
 			if store.busy() then
@@ -146,16 +196,8 @@ function M.new(graph, store, loader, release, changed)
 			self.wake()
 			return
 		end
-		for _, name in ipairs(graph.start) do
-			if not loader.is_loaded(name) then
-				local ready = require("wraith.manager.loader_ready")
-				local before = ready.capture()
-				loader.load(name)
-				ready.replay(before)
-				changed()
-				self.wake()
-				return
-			end
+		if load_next(false) then
+			return
 		end
 
 		for _, spec in ipairs(graph.ordered) do
