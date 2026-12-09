@@ -285,7 +285,6 @@ function M.new(manager, options)
 			{ "inspect", "log", "retry", "cancel", "refresh", "close" },
 		}
 		if hints == "tips" then
-			-- a wraith without the setting shows the keys.
 			local known, tips = pcall(wraith.config.get, "tips")
 			if known and tips == false then
 				groups = {}
