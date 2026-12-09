@@ -49,4 +49,4 @@ while startup owns the installation, explicit install, update, restore and per-p
 
 receipts live in the current runtime, not on disk. reload discards them. host publication rolls back owned registrations; it cannot undo arbitrary files, processes or Lua side effects created by plugin code. a poisoned module cache or changed exposed source may require reload instead of retry.
 
-startup does not implement lazy.nvim's dynamic specification re-evaluation after installation. declare the complete graph in configuration. semver resolution, build hooks and the remaining package-manager workflows remain pending.
+startup does not implement lazy.nvim's dynamic specification re-evaluation after installation. declare the complete graph in configuration. semver resolution remains pending.

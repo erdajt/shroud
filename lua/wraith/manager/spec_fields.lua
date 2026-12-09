@@ -27,6 +27,7 @@ local allowed = {
 	specs = true,
 	cond = true,
 	dev = true,
+	build = true,
 }
 
 function M.array(value, label, limit)
@@ -171,6 +172,28 @@ function M.preflight(value, validate_pattern)
 	return selected, commands
 end
 
+-- build accepts what runs after a package is installed or updated: a function, a shell line or an argument list.
+function M.build(value)
+	if value == nil or type(value) == "function" then
+		return value
+	end
+	if type(value) == "string" then
+		assert(#value > 0 and #value <= 4096 and not value:find("%z"), "build must be a command of at most 4096 bytes")
+		return value
+	end
+
+	assert(type(value) == "table", "build must be a function, a command or its arguments")
+	M.array(value, "build arguments", 64)
+	assert(#value > 0, "build arguments must name a program")
+	for _, argument in ipairs(value) do
+		assert(
+			type(argument) == "string" and #argument <= 4096 and not argument:find("%z"),
+			"build arguments must be strings of at most 4096 bytes"
+		)
+	end
+	return value
+end
+
 -- declaration validates a raw fragment without evaluating callbacks or traversing child declarations.
 function M.declaration(value, validate_pattern)
 	if type(value) == "string" then
@@ -241,6 +264,7 @@ function M.declaration(value, validate_pattern)
 	assert(value.dev == nil or type(value.dev) == "boolean", "dev must be boolean")
 
 	assert(value.init == nil or type(value.init) == "function", "init must be a function")
+	M.build(value.build)
 	assert(
 		value.config == nil or type(value.config) == "boolean" or type(value.config) == "function",
 		"config must be boolean or function"
@@ -289,6 +313,7 @@ function M.normalize(value, descriptor, dependency, default_lazy, selection, val
 	result.main = value.main ~= nil and M.main(value.main) or nil
 	result.priority = value.priority == nil and 50 or value.priority
 	result.init, result.opts, result.config = value.init, M.copy(value.opts), value.config
+	result.build = M.copy(value.build)
 	result.opts_extend = M.copy(value.opts_extend)
 	result.cmd, result.event, result.keys = commands, {}, {}
 

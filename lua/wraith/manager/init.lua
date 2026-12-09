@@ -6,7 +6,7 @@ function M.setup(specs, options)
 	assert(type(options) == "table", "manager options must be a table")
 	for key in pairs(options) do
 		assert(
-			key == "ui" or key == "storage" or key == "defaults" or key == "dev" or key == "install",
+			key == "ui" or key == "storage" or key == "defaults" or key == "dev" or key == "install" or key == "shipped",
 			"unknown manager option: " .. tostring(key)
 		)
 	end
@@ -22,7 +22,8 @@ function M.setup(specs, options)
 		assert(name ~= runtime, "package manager is already configured")
 	end
 
-	local graph = require("wraith.manager.spec_official").normalize(specs, options.defaults, options.dev)
+	local graph =
+		require("wraith.manager.spec_official").normalize(specs, options.defaults, options.dev, options.shipped)
 	assert(
 		#graph.ordered * 2 + #wraith.plugins.list() + 1 + (graph.key_groups.has_fallback and 1 or 0) <= 128,
 		"managed packages exceed available lifecycle capacity"
@@ -53,6 +54,9 @@ for _, method in ipairs({
 	"install",
 	"update",
 	"restore",
+	"build",
+	"build_dir",
+	"clean",
 	"cancel",
 	"retry",
 	"recover",

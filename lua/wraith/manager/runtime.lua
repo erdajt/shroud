@@ -38,14 +38,29 @@ function M.configure(graph, options)
 		})
 	end
 
-	local store = require("wraith.manager.store").new(descriptors, options.storage, graph.retain_lock)
+	local builds = {}
+	for _, spec in ipairs(graph.ordered) do
+		builds[spec.name] = spec.build
+	end
+	local store = require("wraith.manager.store").new(descriptors, options.storage, graph.retain_lock, builds)
 	local rows = store.inspect()
 	local installations = require("wraith.manager.loader_installations").new(graph, rows)
 	local loader = require("wraith.manager.loader").new(graph, installations, runtime, function(name)
 		wraith.plugins.call(runtime, "release_startup", name)
 	end)
 	local facade = {}
-	for _, method in ipairs({ "status", "install", "update", "restore", "cancel", "retry", "load", "unload" }) do
+	for _, method in ipairs({
+		"status",
+		"install",
+		"update",
+		"restore",
+		"build",
+		"clean",
+		"cancel",
+		"retry",
+		"load",
+		"unload",
+	}) do
 		facade[method] = function(...)
 			return wraith.plugins.call(runtime, method, ...)
 		end
@@ -93,8 +108,17 @@ function M.configure(graph, options)
 				assert(name == "", "sync takes every package; name one with update")
 				view.open()
 				wraith.plugins.call(runtime, "update")
-			elseif action == "install" or action == "update" or action == "restore" then
+			elseif action == "install" or action == "update" or action == "restore" or action == "build" then
 				wraith.plugins.call(runtime, action, name ~= "" and name or nil)
+			elseif action == "clean" then
+				assert(name == "", "clean takes no package name")
+				wraith.plugins.call(runtime, "clean")
+			elseif action == "profile" then
+				assert(name == "", "profile takes no package name")
+				view.open("profile")
+			elseif action == "filter" then
+				view.open()
+				view.filter(name)
 			elseif action == "load" or action == "unload" then
 				assert(name ~= "", "choose a package name")
 				wraith.plugins.call(runtime, action, name)
@@ -102,12 +126,14 @@ function M.configure(graph, options)
 				M[action]()
 			else
 				error(
-					"unknown action " .. action .. ": use sync, install, update, restore, load, unload, retry or cancel",
+					"unknown action "
+						.. action
+						.. ": use sync, install, update, restore, build, clean, profile, filter, load, unload, retry or cancel",
 					0
 				)
 			end
 		end,
-		"manage lua packages: sync, install, update, restore, load, unload, retry, cancel",
+		"manage lua packages: sync, install, update, restore, build, clean, profile, filter, load, unload, retry, cancel",
 		{
 			arguments = wraith.capabilities.command_optional_arguments and "optional" or true,
 			aliases = wraith.capabilities.command_aliases and { "Shroud" } or nil,
@@ -116,6 +142,10 @@ function M.configure(graph, options)
 				{ "install", "install every missing package, or the one named" },
 				{ "update", "update every package, or the one named" },
 				{ "restore", "put every package back to what the lockfile names, or the one named" },
+				{ "build", "run the build of every package that has one, or of the one named" },
+				{ "clean", "remove checkouts and builds nothing names any more" },
+				{ "profile", "show how long each package took to load" },
+				{ "filter", "show only the packages matching the words after it; none shows all" },
 				{ "load", "load the package named" },
 				{ "unload", "unload the package named" },
 				{ "retry", "try the failed work again" },
@@ -151,8 +181,17 @@ end
 function M.status()
 	assert(state, "package manager is not configured")
 	local rows, lock = state.store.inspect()
-	local states = state.loader.states()
+	local states, timings = state.loader.states(), state.loader.timings()
+	local builder = require("wraith.manager.store_build")
 	for _, row in ipairs(rows) do
+		local timing = timings[row.name]
+		if timing then
+			row.load_order, row.load_ms, row.own_ms = timing.order, timing.total_ms, timing.own_ms
+		end
+		if state.graph.by_name[row.name].build ~= nil then
+			row.build = true
+			row.built = row.path ~= nil and builder.built(state.store.root(), row.name, row.commit)
+		end
 		local chosen = state.installations.get(row.name)
 		row.loaded, row.managed = states[row.name].loaded, states[row.name].managed
 		row.installed = row.path ~= nil
@@ -368,7 +407,7 @@ function M.unload_all()
 	state.loader.unload_all()
 end
 
-function M.plan(action, names)
+function M.plan(action, names, rebuild)
 	assert(state, "package manager is not configured")
 	assert(
 		not state.startup or not state.startup.pending(),
@@ -382,8 +421,32 @@ function M.plan(action, names)
 		end
 	end
 
-	local id, summary = state.store.plan(action, names)
+	local id, summary = state.store.plan(action, names, rebuild)
 	return { id = id, summary = summary }
+end
+
+-- finished refreshes what is shown after an operation and says what went wrong.
+local function finished(current)
+	return function(result)
+		if state ~= current then
+			return
+		end
+		if result.state == "installed" then
+			current.loader.refresh(current.store.inspect())
+		end
+		current.view.refresh()
+		if result.error then
+			wraith.notify("packages: " .. result.error)
+		end
+		local names = {}
+		for name in pairs(result.build_errors or {}) do
+			names[#names + 1] = name
+		end
+		table.sort(names)
+		for _, name in ipairs(names) do
+			wraith.notify("build of " .. name .. " failed: " .. tostring(result.build_errors[name]):sub(1, 512))
+		end
+	end
 end
 
 function M.execute(id)
@@ -397,18 +460,83 @@ function M.execute(id)
 		if state == current then
 			current.view.refresh()
 		end
-	end, function(result)
-		if state ~= current then
-			return
+	end, finished(current))
+end
+
+-- build runs the build of the packages named, or of every package that declares one.
+function M.build(names)
+	assert(state, "package manager is not configured")
+	if type(names) == "string" then
+		names = { names }
+	end
+	if names == nil then
+		names = {}
+		for _, spec in ipairs(state.graph.ordered) do
+			if spec.build ~= nil then
+				names[#names + 1] = spec.name
+			end
 		end
-		if result.state == "installed" then
-			current.loader.refresh(current.store.inspect())
+		assert(#names > 0, "no package declares a build")
+	end
+
+	local rebuild = {}
+	for _, name in ipairs(fields.array(names, "package names", math.huge)) do
+		local spec = assert(state.graph.by_name[name], "unknown package: " .. tostring(name))
+		assert(spec.build ~= nil, "package " .. name .. " declares no build")
+		rebuild[name] = true
+	end
+
+	return M.execute(M.plan("install", names, rebuild).id)
+end
+
+-- build_dir names where a package's build wrote, or nothing when it has not been built.
+function M.build_dir(name)
+	assert(state, "package manager is not configured")
+	local rows = state.store.inspect()
+	local builder = require("wraith.manager.store_build")
+	for _, row in ipairs(rows) do
+		if row.name == name and row.path and builder.built(state.store.root(), name, row.commit) then
+			return builder.directory(state.store.root(), name, row.commit)
 		end
-		current.view.refresh()
-		if result.error then
-			wraith.notify("packages: " .. result.error)
+	end
+	return nil
+end
+
+-- clean removes every checkout and build that neither the lock nor a loaded package names.
+function M.clean()
+	assert(state, "package manager is not configured")
+	assert(
+		not state.startup or not state.startup.pending(),
+		"package startup is pending; use :shroud retry or :shroud cancel"
+	)
+
+	local rows, lock = state.store.inspect()
+	local keep = {}
+	local function hold(name, commit)
+		keep[name] = keep[name] or { ["local"] = true }
+		if commit then
+			keep[name][commit] = true
 		end
-	end)
+	end
+	for name, entry in pairs(lock.packages) do
+		if state.graph.by_name[name] or state.graph.retain_lock[name] then
+			hold(name, entry.commit)
+		end
+	end
+	for _, row in ipairs(rows) do
+		hold(row.name, row.commit)
+		local chosen = state.installations.get(row.name)
+		if chosen and chosen.commit then
+			hold(row.name, chosen.commit)
+		end
+	end
+
+	local current = state
+	return current.store.clean(keep, function()
+		if state == current then
+			current.view.refresh()
+		end
+	end, finished(current))
 end
 
 function M.cancel(id)

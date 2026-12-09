@@ -7,7 +7,7 @@ local execute = require("wraith.manager.store_execute")
 local copy = require("wraith.manager.spec_fields").copy
 local M = {}
 
-function M.new(specs, settings, retain_lock)
+function M.new(specs, settings, retain_lock, builds)
 	local configured, config = {}, options.normalize(settings)
 	local retained = planner.retention(retain_lock)
 	for _, spec in ipairs(specs) do
@@ -83,9 +83,9 @@ function M.new(specs, settings, retain_lock)
 	end
 
 	-- remember freezes one inspected baseline for either explicit or startup planning.
-	local function remember(action, names, baseline, raw)
+	local function remember(action, names, baseline, raw, rebuild)
 		local plan = planner.create(configured, baseline, action, names, retained)
-		plan.baseline_raw = raw
+		plan.baseline_raw, plan.rebuild = raw, rebuild
 
 		serial = serial + 1
 		local id = identity .. ":plan:" .. serial
@@ -97,11 +97,12 @@ function M.new(specs, settings, retain_lock)
 		return id, copy({ id = id, action = action, packages = plan.packages, pruned = plan.removed })
 	end
 
-	function api.plan(action, names)
+	-- plan freezes what an action will do. rebuild names packages whose build runs even when nothing changed.
+	function api.plan(action, names, rebuild)
 		reconcile()
 		assert(not active, "a package operation is already running")
 		local _, baseline, raw = inspect.read(configured, config)
-		return remember(action, names, baseline, raw)
+		return remember(action, names, baseline, raw, rebuild)
 	end
 
 	-- missing reports eligible startup roots without creating plans or starting resources.
@@ -124,14 +125,10 @@ function M.new(specs, settings, retain_lock)
 		return id, names
 	end
 
-	function api.execute(id, observer, completed)
-		reconcile()
-		assert(not active, "a package operation is already running")
-		assert(#retired < 16, "package cleanup is awaiting host acceptance; check status and retry")
+	-- run starts one piece of work as the store's only operation and reports it like any other.
+	local function run(begin, observer, completed)
 		assert(observer == nil or type(observer) == "function", "package observer must be a function")
 		assert(completed == nil or type(completed) == "function", "package completion must be a function")
-		local plan = assert(plans[id], "unknown or expired package plan")
-		plans[id] = nil
 
 		serial = serial + 1
 		local status = {
@@ -164,7 +161,8 @@ function M.new(specs, settings, retain_lock)
 			end
 		end
 
-		local ok, control = pcall(execute.start, plan, run_options, progress, function(result)
+		run_options.builds = builds or {}
+		local ok, control = pcall(begin, run_options, progress, function(result)
 			if active ~= operation then
 				return
 			end
@@ -172,6 +170,7 @@ function M.new(specs, settings, retain_lock)
 			status.message = result.message or status.message
 			status.restart_required = result.restart_required or wraith.json.array()
 			status.generation, status.cleanup_warning = result.generation, result.cleanup_warning
+			status.build_errors, status.removed = result.build_errors, result.removed
 
 			local receipt = retire(operation)
 			active = nil
@@ -192,6 +191,33 @@ function M.new(specs, settings, retain_lock)
 		end
 
 		return status.id
+	end
+
+	function api.execute(id, observer, completed)
+		reconcile()
+		assert(not active, "a package operation is already running")
+		assert(#retired < 16, "package cleanup is awaiting host acceptance; check status and retry")
+		local plan = assert(plans[id], "unknown or expired package plan")
+		plans[id] = nil
+
+		return run(function(run_options, progress, finished)
+			return execute.start(plan, run_options, progress, finished)
+		end, observer, completed)
+	end
+
+	-- clean removes the checkouts and build directories that keep does not name.
+	function api.clean(keep, observer, completed)
+		reconcile()
+		assert(not active, "a package operation is already running")
+		assert(#retired < 16, "package cleanup is awaiting host acceptance; check status and retry")
+
+		return run(function(run_options, progress, finished)
+			return require("wraith.manager.store_clean").start(run_options, keep, progress, finished)
+		end, observer, completed)
+	end
+
+	function api.root()
+		return config.root
 	end
 
 	function api.cancel(id)

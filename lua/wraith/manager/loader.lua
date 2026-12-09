@@ -24,6 +24,7 @@ function M.new(graph, installations, runtime, before_init)
 	)
 	assert(wraith.capabilities.owned_event_listeners, "package events require owned listener snapshots; update wraith")
 	local self, names = {}, {}
+	local timings, sequence, nested = {}, 0, 0
 	local groups = graph.key_groups or require("wraith.manager.key_groups").new(graph)
 	local fallback = "wraith.manager.keys.fallback"
 	assert(#groups.ordered == 0 or wraith.capabilities.keymap_replay, "lazy keys require mapped replay; update wraith")
@@ -397,20 +398,44 @@ function M.new(graph, installations, runtime, before_init)
 			return
 		end
 
-		local commit = chosen and chosen.commit
-		local binding = sources.prepare(spec, path, commit)
-		for _, dependency in ipairs(spec.dependencies) do
-			self.load(dependency)
-		end
-		sources.reserve(spec, path, commit, binding)
-		wraith.runtimepath.append(path)
-		if wraith.plugins.state(names[name].init) ~= "loading" then
-			wraith.plugins.call(names[name].init, "disarm")
-		end
+		local began, outer = os.clock(), nested
+		nested = 0
+		local ok, err = pcall(function()
+			local commit = chosen and chosen.commit
+			local binding = sources.prepare(spec, path, commit)
+			for _, dependency in ipairs(spec.dependencies) do
+				self.load(dependency)
+			end
+			sources.reserve(spec, path, commit, binding)
+			wraith.runtimepath.append(path)
+			if wraith.plugins.state(names[name].init) ~= "loading" then
+				wraith.plugins.call(names[name].init, "disarm")
+			end
 
-		package.loaded[names[name].activation] = nil
-		wraith.plugins.load(names[name].activation, {}, { dependency = false })
+			package.loaded[names[name].activation] = nil
+			wraith.plugins.load(names[name].activation, {}, { dependency = false })
+		end)
+		local total = os.clock() - began
+		if ok then
+			sequence = sequence + 1
+			timings[name] = { order = sequence, total_ms = total * 1000, own_ms = (total - nested) * 1000 }
+		end
+		nested = outer + total
+		if not ok then
+			error(err, 0)
+		end
 		reconcile()
+	end
+
+	-- timings reports how long each loaded package took, with and without the packages it pulled in.
+	function self.timings()
+		local result = {}
+		for name, timing in pairs(timings) do
+			if self.is_loaded(name) then
+				result[name] = { order = timing.order, total_ms = timing.total_ms, own_ms = timing.own_ms }
+			end
+		end
+		return result
 	end
 
 	function self.trigger(name, kind, data)

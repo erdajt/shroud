@@ -49,6 +49,14 @@ require("shroud").setup({
 })
 ```
 
+`shipped.follow` names shipped packages that track their remote instead of the copy the release ships: `true` for all of them, or a list of the names wraith gives them.
+
+```lua
+require("shroud").setup({}, { shipped = { follow = { "agents" } } })
+```
+
+a followed package is declared by its remote alone, so shroud installs it, locks it and updates it like any other, and it needs the network the first time. leaving it out of `follow` again returns to the shipped copy. shroud itself is not in the list: the host binds the manager from the commit its release pins before `init.lua` runs, so shroud moves with a wraith release.
+
 a shipped package is named like any other, after its remote. a later fragment for the same remote or name merges as a repeated declaration, so it can pass `opts`, change `priority` or leave the package out. `defaults.lazy` and `defaults.cond` do not apply to shipped packages. `setup()` without declarations is valid on such a host and selects the shipped packages alone.
 
 when a shipped package cannot join your configuration, for example because another package already uses its name with a different remote, your declarations are used alone and a startup notice names the reason. declarations that only make sense with the shipped package, such as a fragment that configures it, fail with that same reason.
@@ -118,6 +126,20 @@ without `opts` or a truthy `config`, activation exposes the package path without
 `config = function(plugin, opts) ... end` owns setup and any require calls. its returned cleanup function runs on unload; shroud does not infer a module teardown for that callback. automatic setup retains its returned cleanup and the module's `teardown`, each called once on unload or failed publication.
 
 unlike lazy.nvim's logged setup errors, failed shroud setup rejects activation and rolls back owned registrations. its original lazy trigger remains available for retry. newly executed, verified module caches are cleared after rollback cleanup. runtime paths, retained Lua references and arbitrary external effects remain outside that rollback.
+
+## build
+
+`build` runs after a package is installed or its revision changes, once the lock is published. it is a function, a shell line or a list of arguments.
+
+```lua
+{ "owner/parser.wraith", build = "make -C \"$WRAITH_PACKAGE_DIR\" OUT=\"$WRAITH_BUILD_DIR\"" }
+{ "owner/tool.wraith", build = { "cargo", "build", "--release" } }
+{ "owner/data.wraith", build = function(plugin) ... end }
+```
+
+a checkout stays exactly as git made it, so a build does not write into it. every revision has a directory of its own, `builds/NAME/COMMIT` under the package root, or `builds/NAME/local` for a local source. a command starts in that directory with `WRAITH_PACKAGE_DIR` and `WRAITH_BUILD_DIR` set, the inherited `PATH`, `HOME` and proxy variables, and the storage timeout. a function receives `name`, `dir`, `build_dir` and `commit` and runs inside the callback that finished the installation, so long work belongs in a command. `require("shroud").build_dir(NAME)` returns the directory once the build of the installed revision has finished, and nothing before.
+
+a failed build does not undo the installation: the package stays installed, its row reads `not built`, the reason is shown as a notice and in the log, and `:shroud build NAME` or `b` runs it again. a local source is built only on request. installing a package at startup runs its build before it loads.
 
 ## ready subscribers
 

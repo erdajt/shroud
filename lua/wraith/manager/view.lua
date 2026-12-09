@@ -57,6 +57,9 @@ local function condition(item, remote)
 	if item.restart_required then
 		state = state .. " · reload required"
 	end
+	if item.build and item.installed and not item.built then
+		state = state .. " · not built"
+	end
 	if item.error then
 		state = state .. " · failed"
 	end
@@ -82,6 +85,12 @@ local function details(item, remote)
 		if item.loaded_commit then
 			lines[#lines + 1] = "loaded commit: " .. text(item.loaded_commit, 64)
 		end
+		if item.build then
+			lines[#lines + 1] = "build: " .. (item.built and "done" or "not run for this checkout; b runs it")
+		end
+		if item.load_ms then
+			lines[#lines + 1] = string.format("loaded in %.1f ms, %.1f ms of it its own", item.load_ms, item.own_ms)
+		end
 	end
 	if item.error then
 		lines[#lines + 1] = "error: " .. text(item.error, 4096)
@@ -106,6 +115,14 @@ local function journal(operation)
 		if operation[field[1]] then
 			lines[#lines + 1] = field[2] .. ": " .. text(operation[field[1]], 2048)
 		end
+	end
+	local failed = {}
+	for name in pairs(operation.build_errors or {}) do
+		failed[#failed + 1] = name
+	end
+	table.sort(failed)
+	for _, name in ipairs(failed) do
+		lines[#lines + 1] = "build of " .. text(name, 128) .. ": " .. text(operation.build_errors[name], 2048)
 	end
 
 	lines[#lines + 1] = ""
@@ -147,6 +164,10 @@ function M.new(manager, options)
 		install = "i",
 		update = "u",
 		restore = "s",
+		build = "b",
+		clean = "c",
+		profile = "p",
+		filter = "f",
 		load = "l",
 		unload = "d",
 		inspect = "<Enter>",
@@ -178,6 +199,7 @@ function M.new(manager, options)
 
 	local buffer, window
 	local at, unfolded, logging, api = {}, {}, false, {}
+	local profiling, wanted = false, ""
 
 	-- selected returns the package whose row or details hold the cursor.
 	local function selected(ctx)
@@ -222,8 +244,8 @@ function M.new(manager, options)
 				api.refresh()
 			end,
 			close = function()
-				if logging then
-					logging = false
+				if logging or profiling or wanted ~= "" then
+					logging, profiling, wanted = false, false, ""
 					api.refresh()
 				else
 					api.close()
@@ -233,9 +255,23 @@ function M.new(manager, options)
 				logging = not logging
 				api.refresh()
 			end,
+			clean = function()
+				run("clean")
+			end,
+			profile = function()
+				logging, profiling = false, not profiling
+				api.refresh()
+			end,
+			filter = function()
+				wraith.ui.input({ title = "show packages matching", initial = wanted }, function(ctx)
+					if not ctx.data.cancelled then
+						api.filter(ctx.data.value or "")
+					end
+				end)
+			end,
 		}
 
-		for _, action in ipairs({ "install", "update", "restore", "load", "unload", "inspect" }) do
+		for _, action in ipairs({ "install", "update", "restore", "build", "load", "unload", "inspect" }) do
 			actions[action] = function(ctx)
 				local item = selected(ctx)
 				if not item then
@@ -281,8 +317,8 @@ function M.new(manager, options)
 
 		local spans = {}
 		local groups = {
-			{ "sync", "install", "update", "restore", "load", "unload" },
-			{ "inspect", "log", "retry", "cancel", "refresh", "close" },
+			{ "sync", "install", "update", "restore", "build", "clean", "load", "unload" },
+			{ "inspect", "filter", "profile", "log", "retry", "cancel", "refresh", "close" },
 		}
 		if hints == "tips" then
 			local known, tips = pcall(wraith.config.get, "tips")
@@ -330,17 +366,45 @@ function M.new(manager, options)
 				lines[#lines + 1] = line
 			end
 		else
-			local widest, remotes = 0, shipped()
+			local widest, remotes, shown = 0, shipped(), {}
 			for _, item in ipairs(status.packages) do
-				widest = math.max(widest, runes(text(item.name, 128)))
-			end
-			for _, item in ipairs(status.packages) do
-				local name = text(item.name, 128)
 				local remote = type(item.source) == "table" and remotes[item.source.dir] or nil
+				local row = { item = item, remote = remote, state = condition(item, remote) }
+				local subject = (text(item.name, 128) .. " " .. row.state .. " " .. (remote or source(item))):lower()
+				if (wanted == "" or subject:find(wanted:lower(), 1, true)) and (not profiling or item.load_ms) then
+					shown[#shown + 1] = row
+					widest = math.max(widest, runes(text(item.name, 128)))
+				end
+			end
+			if wanted ~= "" then
+				lines[#lines + 1] = "matching " .. text(wanted, 128) .. ": " .. #shown .. " of " .. #status.packages
+			end
+			if profiling then
+				local spent = 0
+				for _, row in ipairs(shown) do
+					spent = spent + row.item.own_ms
+				end
+				table.sort(shown, function(left, right)
+					return left.item.own_ms > right.item.own_ms
+				end)
+				lines[#lines + 1] = string.format("%d loaded in %.1f ms · slowest first", #shown, spent)
+			end
+			for _, row in ipairs(shown) do
+				local item, remote = row.item, row.remote
+				local name = text(item.name, 128)
+				local state = row.state
+				if profiling then
+					state = string.format(
+						"%7.1f ms  with what it pulled in %.1f ms  loaded #%d",
+						item.own_ms,
+						item.load_ms,
+						item.load_order
+					)
+				end
 				lines[#lines + 1] = (item.loaded and "● " or "○ ")
 					.. name
 					.. string.rep(" ", widest - runes(name) + 2)
-					.. condition(item, remote)
+					.. state
 				at[#lines] = item
 				if unfolded[item.name] then
 					for _, line in ipairs(details(item, remote)) do
@@ -354,6 +418,8 @@ function M.new(manager, options)
 			end
 			if #status.packages == 0 then
 				lines[#lines + 1] = "no packages configured"
+			elseif #shown == 0 then
+				lines[#lines + 1] = profiling and "no package has loaded yet" or "no package matches"
 			end
 		end
 
@@ -361,7 +427,13 @@ function M.new(manager, options)
 		wraith.buffers.set_spans(buffer, spans)
 	end
 
-	function api.open()
+	-- filter shows only the packages whose name, state or source holds the words given; none shows all.
+	function api.filter(words)
+		wanted = text(words, 128):match("^%s*(.-)%s*$")
+		api.refresh()
+	end
+
+	function api.open(mode)
 		if buffer and not pcall(wraith.buffers.get, buffer) then
 			buffer, window = nil, nil
 		end
@@ -370,7 +442,7 @@ function M.new(manager, options)
 			bind()
 		end
 
-		logging = false
+		logging, profiling, wanted = false, mode == "profile", ""
 		api.refresh()
 		if window and pcall(wraith.windows.get, window) then
 			wraith.windows.focus(window)

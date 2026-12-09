@@ -7,10 +7,12 @@ local verify = require("wraith.manager.store_verify")
 local promote = require("wraith.manager.store_promote")
 local publish = require("wraith.manager.store_publish")
 local cleanup = require("wraith.manager.store_cleanup")
+local builder = require("wraith.manager.store_build")
 local M = {}
 
 function M.start(plan, options, progress, completed)
-	local work, confirmed, changed = nil, nil, wraith.json.array()
+	local work, confirmed, changed, placed = nil, nil, wraith.json.array(), {}
+	local builds = options.builds or {}
 	local control = flow.new(function(result)
 		if confirmed and result.state ~= "installed" then
 			local warning = result.error or "cleanup was interrupted"
@@ -52,16 +54,41 @@ function M.start(plan, options, progress, completed)
 		confirmed = result
 		confirmed.restart_required = changed
 
-		progress("cleaning", nil, "remove this transaction's private files")
-		control.begin(function(callback)
-			return cleanup.start(work, plan.action == "restore", callback)
-		end, function(cleaned)
-			if cleaned.state == "completed" then
-				finish(confirmed)
-			else
-				finish(cleaned)
+		local build
+		build = function(index)
+			local item = placed[index]
+			if not item then
+				progress("cleaning", nil, "remove this transaction's private files")
+				control.begin(function(callback)
+					return cleanup.start(work, plan.action == "restore", callback)
+				end, function(cleaned)
+					if cleaned.state == "completed" then
+						finish(confirmed)
+					else
+						finish(cleaned)
+					end
+				end)
+				return
 			end
-		end)
+
+			local wanted = plan.rebuild and plan.rebuild[item.name]
+			if not builds[item.name] or not (item.changed or wanted) then
+				build(index + 1)
+				return
+			end
+
+			progress("building", item.name, "run the package's build")
+			control.begin(function(callback)
+				return builder.start(item, builds[item.name], options, callback)
+			end, function(built)
+				if built.state ~= "completed" then
+					confirmed.build_errors = confirmed.build_errors or {}
+					confirmed.build_errors[item.name] = tostring(built.error)
+				end
+				build(index + 1)
+			end, true)
+		end
+		build(1)
 	end
 
 	local function commit()
@@ -114,6 +141,7 @@ function M.start(plan, options, progress, completed)
 				return files.start("stat", { item.source.dir, { follow = true } }, callback)
 			end, function(result)
 				assert(check(result).result.type == "directory", "local package path must be a directory")
+				placed[#placed + 1] = { name = item.name, path = item.source.dir, changed = false }
 				install(index + 1)
 			end)
 			return
@@ -123,9 +151,11 @@ function M.start(plan, options, progress, completed)
 			result = check(result)
 			candidate.packages[item.name] =
 				{ source = item.source, selector = item.selector, pin = item.pin, commit = result.commit }
-			if item.previous ~= result.commit or result.reused == false then
+			local fresh = item.previous ~= result.commit or result.reused == false
+			if fresh then
 				changed[#changed + 1] = item.name
 			end
+			placed[#placed + 1] = { name = item.name, path = result.path, commit = result.commit, changed = fresh }
 			install(index + 1)
 		end
 

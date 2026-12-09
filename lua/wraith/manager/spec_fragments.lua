@@ -42,6 +42,7 @@ local function fold(record, fragment)
 		"dev",
 		"init",
 		"config",
+		"build",
 		"branch",
 		"tag",
 		"commit",

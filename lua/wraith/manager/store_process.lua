@@ -36,6 +36,15 @@ function M.environment(overrides)
 	return env
 end
 
+-- build_environment is what a package's build sees: the inherited basics and where to read and write.
+function M.build_environment(package, output)
+	local env = { LC_ALL = "C", WRAITH_PACKAGE_DIR = package, WRAITH_BUILD_DIR = output }
+	for _, key in ipairs(inherited) do
+		env[key] = os.getenv(key)
+	end
+	return env
+end
+
 function M.start(argv, options, completed)
 	assert(type(completed) == "function", "package process callback is required")
 	options = options or {}
@@ -78,7 +87,7 @@ function M.start(argv, options, completed)
 		argv = argv,
 		cwd = options.cwd,
 		clear_env = true,
-		env = M.environment(options.git_env),
+		env = options.env or M.environment(options.git_env),
 		timeout_ms = options.timeout_ms or 300000,
 		max_output_bytes = 65536,
 	}, function(ctx)
