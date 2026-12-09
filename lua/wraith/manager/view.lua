@@ -278,10 +278,16 @@ function M.new(manager, options)
 		end
 
 		local spans = {}
-		for _, group in ipairs({
+		-- with the user's tips off the page names no key. a wraith without the setting shows them.
+		local known, tips = pcall(wraith.config.get, "tips")
+		local groups = {
 			{ "sync", "install", "update", "restore", "load", "unload" },
 			{ "inspect", "log", "retry", "cancel", "refresh", "close" },
-		}) do
+		}
+		if known and tips == false then
+			groups = {}
+		end
+		for _, group in ipairs(groups) do
 			local line, column = "", 0
 			for _, action in ipairs(group) do
 				local key = keys[action]
