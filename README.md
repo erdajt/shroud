@@ -30,7 +30,7 @@ missing git plugins [install automatically](docs/startup.md) before initializati
 
 the same actions are arguments of the command: `:shroud sync`, `:shroud install [NAME]`, `:shroud update [NAME]`, `:shroud restore [NAME]`, `:shroud load NAME`, `:shroud unload NAME`, `:shroud retry` and `:shroud cancel`. without a name, install, update and restore take every package.
 
-`ui.position` places the window: `center`, the default, or a split to the `right`, `left`, `above` or `below`. `ui.keys` rebinds an action by the names `sync`, `install`, `update`, `restore`, `load`, `unload`, `inspect`, `log`, `retry`, `cancel`, `refresh` and `close`; `false` leaves one unbound. a wraith without `wraith.capabilities.window_center` opens the window as a split on the right. the two rows that name the keys follow wraith's `tips` setting: with it off they are not drawn.
+`ui.position` places the window: `center`, the default, or a split to the `right`, `left`, `above` or `below`. `ui.keys` rebinds an action by the names `sync`, `install`, `update`, `restore`, `load`, `unload`, `inspect`, `log`, `retry`, `cancel`, `refresh` and `close`; `false` leaves one unbound. a wraith without `wraith.capabilities.window_center` opens the window as a split on the right. `ui.hints` is `true` by default and draws the two rows that name the keys; `false` leaves them out, and `"tips"` draws them only while wraith's `tips` setting is on.
 
 shroud keeps installed revisions separate from loaded code. changing an exposed source path or revision requires a fresh runtime. package operations use a versioned lock, immutable checkouts and recoverable publication.
 

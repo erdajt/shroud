@@ -131,10 +131,12 @@ function M.new(manager, options)
 	options = options == nil and {} or options
 	assert(type(options) == "table", "manager ui options must be a table")
 	for key in pairs(options) do
-		assert(key == "position" or key == "keys", "unknown manager ui option: " .. tostring(key))
+		assert(key == "position" or key == "keys" or key == "hints", "unknown manager ui option: " .. tostring(key))
 	end
 
 	local position = options.position == nil and "center" or options.position
+	local hints = options.hints == nil or options.hints
+	assert(hints == true or hints == false or hints == "tips", 'manager ui hints is true, false or "tips"')
 	assert(
 		position == "center" or position == "right" or position == "left" or position == "above" or position == "below",
 		"invalid manager window position"
@@ -278,13 +280,17 @@ function M.new(manager, options)
 		end
 
 		local spans = {}
-		-- with the user's tips off the page names no key. a wraith without the setting shows them.
-		local known, tips = pcall(wraith.config.get, "tips")
 		local groups = {
 			{ "sync", "install", "update", "restore", "load", "unload" },
 			{ "inspect", "log", "retry", "cancel", "refresh", "close" },
 		}
-		if known and tips == false then
+		if hints == "tips" then
+			-- a wraith without the setting shows the keys.
+			local known, tips = pcall(wraith.config.get, "tips")
+			if known and tips == false then
+				groups = {}
+			end
+		elseif not hints then
 			groups = {}
 		end
 		for _, group in ipairs(groups) do
