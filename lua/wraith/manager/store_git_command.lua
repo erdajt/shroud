@@ -10,9 +10,9 @@ local policy = {
 	"protocol.file.allow=always",
 }
 
+-- ref discovery must not read the conversation directory's repository configuration.
 function M.run(arguments, directory, options, completed)
 	local argv = { "git", "--no-optional-locks" }
-	-- ref discovery must not read the conversation directory's repository configuration.
 	if not directory then
 		argv[#argv + 1] = "--git-dir=/dev/null"
 	end

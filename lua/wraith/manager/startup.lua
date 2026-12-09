@@ -110,7 +110,6 @@ function M.new(graph, store, loader, release, changed)
 		assert(self.available(), "package installation is pending; retry after startup completes")
 	end
 
-	-- failed holds the packages whose load raised, so one of them does not hold back the rest.
 	local failed = {}
 
 	-- ready reports whether a package and everything it depends on is on disk.
@@ -153,6 +152,8 @@ function M.new(graph, store, loader, release, changed)
 	end
 
 	-- step performs one lifecycle transition under the normal callback deadline.
+	-- what is on disk starts before anything is fetched: a package that has to be installed, or cannot
+	-- be, does not hold back the ones that are there.
 	function self.step(retry)
 		if not self.pending() then
 			return
@@ -163,8 +164,6 @@ function M.new(graph, store, loader, release, changed)
 		end
 		local operation = store.status()
 		loader.refresh(store.inspect())
-		-- what is on disk starts before anything is fetched: a package that has to be installed, or cannot
-		-- be, does not hold back the ones that are there.
 		if load_next(true) then
 			return
 		end
